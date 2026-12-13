@@ -22,15 +22,16 @@ async def main() -> None:
     client = await HoronAgentClient.connect(ConnectOptions(client_name="stream-chat-example/0.1"))
     print(f"connected to {client.server} ({', '.join(client.capabilities)})")
 
-    session = await client.create_session(os.getcwd())
-    session_id = session["session_id"]
-    print(f"session {session_id}\n")
-
-    stream = client.events(session_id)
-    await client.send_message(session_id, prompt)
-
+    # The bridge can send model information alongside the session reply.
+    stream = client.events()
     try:
+        session = await client.create_session(os.getcwd())
+        session_id = session["session_id"]
+        print(f"session {session_id}\n")
+        await client.send_message(session_id, prompt)
         async for event in stream:
+            if "session_id" in event and event["session_id"] != session_id:
+                continue
             kind = event.get("ev")
             if kind == "model_info":
                 print(f"[model] {event.get('provider')}/{event.get('model')}\n")
@@ -48,8 +49,8 @@ async def main() -> None:
             elif kind == "turn_done":
                 return
             elif kind == "error":
-                print(f"\n[error] {event.get('code')}: {event.get('message')}")
-                return
+                raise SystemExit(f"[error] {event.get('code')}: {event.get('message')}")
+        raise SystemExit("The stream closed before the turn completed.")
     finally:
         await stream.aclose()
         await client.close()

@@ -182,15 +182,17 @@ This is an SDK-level contract: no special bridge or model feature is required.
 ## Streaming
 
 `events()` is an async iterator; `events(session_id)` filters to one session.
-Unknown event kinds are delivered too, so always keep a fallback branch.
+For an existing session, subscribe before sending. To receive model information sent alongside the session reply, `stream_chat.py` subscribes before creating its session and filters events by session ID. It writes errors to stderr and exits with a nonzero status.
 
 ```python
 stream = client.events(session["session_id"])
-await client.send_message(session["session_id"], "hello")
 try:
+    await client.send_message(session["session_id"], "hello")
     async for event in stream:
         if event["ev"] == "text_delta":
             print(event["text"], end="", flush=True)
+        elif event["ev"] == "error":
+            raise RuntimeError(event["message"])
         elif event["ev"] == "turn_done":
             break
 finally:

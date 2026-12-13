@@ -295,13 +295,15 @@ fields are stable for logging or user-facing diagnostics.
 
 ## Streaming
 
-`run()` is the batch convenience path. For live UIs, iterate events directly:
+Subscribe before `createSession()` to capture model and runtime updates that can arrive with the session reply. For an existing session, call `events(session.session_id)` before `sendMessage()` because the latter waits for `message_accepted`. The `stream-chat.mjs` example writes errors to stderr and exits with a nonzero status.
 
 ```ts
+const stream = client.events();
 const session = await client.createSession();
 await client.sendMessage(session.session_id, "hello");
 
-for await (const event of client.events(session.session_id)) {
+for await (const event of stream) {
+  if ("session_id" in event && event.session_id !== session.session_id) continue;
   switch (event.ev) {
     case "text_delta":
       process.stdout.write(event.text);
@@ -312,6 +314,8 @@ for await (const event of client.events(session.session_id)) {
     case "permission_request":
       await client.respondToPermission(session.session_id, event.request_id, "allow");
       break;
+    case "error":
+      throw new Error(event.message);
     case "turn_done":
       return;
   }
@@ -350,55 +354,55 @@ discovery pass only.
 
 ## API surface
 
-| Method                                                                                                | Purpose                                                                       |
-| ----------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
-| `HoronAgentClient.launch(options)`                                                                    | Start a private instance and connect to it                                    |
-| `HoronAgentClient.connect(options)`                                                                   | Attach to the horon-agent already running on this machine                     |
-| `listSessions({ includeArchived? })`                                                                  | Every persisted session, optionally including archived sessions               |
-| `archiveSession(id)` / `restoreSession(id)`                                                           | Reversibly hide or restore a session                                          |
-| `deleteSession(id)`                                                                                   | Permanently delete a session and every file keyed by its id                   |
-| `searchSessions(query, limit?)`                                                                       | Search every stored transcript by text                                        |
-| `listArtifacts(id)`                                                                                   | HTML pages and images the session produced                                    |
-| `setRetentionPolicy(days?)`                                                                           | Auto-archive inactive sessions, or disable retention                          |
-| `createSession(workingDirOrOptions?)`                                                                 | Create and attach, optionally overriding the full system prompt               |
-| `attachSession(id)` / `detachSession(id)`                                                             | Subscribe / unsubscribe                                                       |
-| `sendMessage(id, content, images?)`                                                                   | Send a user message (awaits `message_accepted`)                               |
-| `run(id, content, options?)`                                                                          | Send and collect one full turn                                                |
-| `runStructured(id, content, options)`                                                                 | Send, validate JSON Schema output, and retry corrections                      |
-| `events(sessionId?)`                                                                                  | Async iterator over stream events                                             |
-| `globalEvents(options?)`                                                                              | Bounded fan-in stream over all persisted and newly created sessions           |
-| `cancel(id)` / `softInterrupt(id, content, urgent?)`                                                  | Interrupt a turn                                                              |
-| `getHistory(id)` / `peekSession(id, limit?)`                                                          | Read a transcript (peek works unattached)                                     |
-| `clear(id)` / `rewind(id, index)`                                                                     | Edit history                                                                  |
-| `respondToPermission(id, requestId, decision)`                                                        | Answer a permission prompt                                                    |
-| `listModels(id)` / `setModel(id, model)`                                                              | List and choose the session's model                                           |
+| Method                                                                                                | Purpose                                                                            |
+| ----------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| `HoronAgentClient.launch(options)`                                                                    | Start a private instance and connect to it                                         |
+| `HoronAgentClient.connect(options)`                                                                   | Attach to the horon-agent already running on this machine                          |
+| `listSessions({ includeArchived? })`                                                                  | Every persisted session, optionally including archived sessions                    |
+| `archiveSession(id)` / `restoreSession(id)`                                                           | Reversibly hide or restore a session                                               |
+| `deleteSession(id)`                                                                                   | Permanently delete a session and every file keyed by its id                        |
+| `searchSessions(query, limit?)`                                                                       | Search every stored transcript by text                                             |
+| `listArtifacts(id)`                                                                                   | HTML pages and images the session produced                                         |
+| `setRetentionPolicy(days?)`                                                                           | Auto-archive inactive sessions, or disable retention                               |
+| `createSession(workingDirOrOptions?)`                                                                 | Create and attach, optionally overriding the full system prompt                    |
+| `attachSession(id)` / `detachSession(id)`                                                             | Subscribe / unsubscribe                                                            |
+| `sendMessage(id, content, images?)`                                                                   | Send a user message (awaits `message_accepted`)                                    |
+| `run(id, content, options?)`                                                                          | Send and collect one full turn                                                     |
+| `runStructured(id, content, options)`                                                                 | Send, validate JSON Schema output, and retry corrections                           |
+| `events(sessionId?)`                                                                                  | Async iterator over stream events                                                  |
+| `globalEvents(options?)`                                                                              | Bounded fan-in stream over all persisted and newly created sessions                |
+| `cancel(id)` / `softInterrupt(id, content, urgent?)`                                                  | Interrupt a turn                                                                   |
+| `getHistory(id)` / `peekSession(id, limit?)`                                                          | Read a transcript (peek works unattached)                                          |
+| `clear(id)` / `rewind(id, index)`                                                                     | Edit history                                                                       |
+| `respondToPermission(id, requestId, decision)`                                                        | Answer a permission prompt                                                         |
+| `listModels(id)` / `setModel(id, model)`                                                              | List and choose the session's model                                                |
 | `getRuntimeInfo(id)`                                                                                  | Provider, model route, protocol, capability, and health metadata                   |
 | `getEffectiveSettings(id)`                                                                            | Allow-listed daemon settings and their source layers (`effective_settings_v1`)     |
 | `packageControl(request)`                                                                             | Install, enable, disable, remove, sync, or inspect packages (`package_control_v1`) |
 | `listPackageCommands(id)` / `runPackageCommand(id, packageId, command, arguments?)`                   | List and run the slash commands installed packages supply (`package_commands_v1`)  |
-| `setApiKey(provider, key)` / `clearApiKey(provider)`                                                  | Atomically provision or remove owner-only API-key files                       |
-| `usageReport(sessionId?)`                                                                             | Token totals, per-model aggregates, context window, and subscription limits   |
-| `ackApproval(id, requestId)`                                                                          | Retire the daemon's durable copy of a resolved approval                       |
-| `ackFailover(id, chainId, from, to, attempt)`                                                         | Retire the daemon's durable copy of a failover switch                         |
-| `readFile(id, path, maxBytes?)`                                                                       | Read bounded UTF-8 text under the session root                                |
-| `findFiles(id, query, limit?)`                                                                        | Find rooted files by path substring                                           |
-| `searchText(id, query, options?)`                                                                     | Bounded rooted literal text search                                            |
-| `fileStatus(id, path)`                                                                                | Read safe rooted file metadata                                                |
-| `setReasoningEffort(id, effort)`                                                                      | Set the cost/quality dial                                                     |
-| `compact(id)`                                                                                         | Schedule transcript compaction to free context                                |
-| `renameSession(id, title?)`                                                                           | Set a session title, or clear it                                              |
-| `rewindUndo(id)`                                                                                      | Restore what the last `rewind` removed                                        |
-| `cancelSoftInterrupts(id)`                                                                            | Retract queued soft interrupts                                                |
-| `softInterruptWithId(id, content, { clientId, images?, urgent? })`                                    | Queue a mid-turn message you can track and retract                            |
-| `cancelSoftInterruptsById(id, clientIds)` / `cancelSoftInterrupt(id, clientId)`                       | Retract specific queued messages, with an exact "too late?" answer            |
-| `backgroundTool(id)` / `backgroundToolResult(id)`                                                     | Move the running tool call to the background, optionally reporting what moved |
-| `listSessionHeads(id)` / `selectSessionHead(id, headEventId)`                                         | Durable heads and the host-local selection (`session_event_store_v1`)         |
-| `getHistoryPage(id, { headEventId?, beforeEventId?, limit? })`                                        | One bounded page of history on a fixed head (`session_history_cursor_v1`)     |
-| `exportSessionEvents(id, { heads?, knownIds?, cursor? })` / `importSessionEvents(page, retryCursor?)` | Exchange one bounded page of original events (`session_replication_v1`)       |
-| `exportSessionBlob(...)` / `importSessionBlob(chunk)` / `sessionBlobStatus(...)`                      | Move original blobs in verified 1 MiB chunks (`session_replication_v1`)       |
-| `exportSessionRecordBlob(...)` / `importSessionRecordBlob(chunk)` / `sessionRecordBlobStatus(...)`    | Move a whole canonical record the page carried by reference                   |
-| `exportSessionMarkdown(id)` / `exportSessionHtml(id)`                                                 | Redacted Markdown transcript or standalone HTML report (`session_replication_v1`) |
-| `ping()`                                                                                              | Liveness                                                                      |
+| `setApiKey(provider, key)` / `clearApiKey(provider)`                                                  | Atomically provision or remove owner-only API-key files                            |
+| `usageReport(sessionId?)`                                                                             | Token totals, per-model aggregates, context window, and subscription limits        |
+| `ackApproval(id, requestId)`                                                                          | Retire the daemon's durable copy of a resolved approval                            |
+| `ackFailover(id, chainId, from, to, attempt)`                                                         | Retire the daemon's durable copy of a failover switch                              |
+| `readFile(id, path, maxBytes?)`                                                                       | Read bounded UTF-8 text under the session root                                     |
+| `findFiles(id, query, limit?)`                                                                        | Find rooted files by path substring                                                |
+| `searchText(id, query, options?)`                                                                     | Bounded rooted literal text search                                                 |
+| `fileStatus(id, path)`                                                                                | Read safe rooted file metadata                                                     |
+| `setReasoningEffort(id, effort)`                                                                      | Set the cost/quality dial                                                          |
+| `compact(id)`                                                                                         | Schedule transcript compaction to free context                                     |
+| `renameSession(id, title?)`                                                                           | Set a session title, or clear it                                                   |
+| `rewindUndo(id)`                                                                                      | Restore what the last `rewind` removed                                             |
+| `cancelSoftInterrupts(id)`                                                                            | Retract queued soft interrupts                                                     |
+| `softInterruptWithId(id, content, { clientId, images?, urgent? })`                                    | Queue a mid-turn message you can track and retract                                 |
+| `cancelSoftInterruptsById(id, clientIds)` / `cancelSoftInterrupt(id, clientId)`                       | Retract specific queued messages, with an exact "too late?" answer                 |
+| `backgroundTool(id)` / `backgroundToolResult(id)`                                                     | Move the running tool call to the background, optionally reporting what moved      |
+| `listSessionHeads(id)` / `selectSessionHead(id, headEventId)`                                         | Durable heads and the host-local selection (`session_event_store_v1`)              |
+| `getHistoryPage(id, { headEventId?, beforeEventId?, limit? })`                                        | One bounded page of history on a fixed head (`session_history_cursor_v1`)          |
+| `exportSessionEvents(id, { heads?, knownIds?, cursor? })` / `importSessionEvents(page, retryCursor?)` | Exchange one bounded page of original events (`session_replication_v1`)            |
+| `exportSessionBlob(...)` / `importSessionBlob(chunk)` / `sessionBlobStatus(...)`                      | Move original blobs in verified 1 MiB chunks (`session_replication_v1`)            |
+| `exportSessionRecordBlob(...)` / `importSessionRecordBlob(chunk)` / `sessionRecordBlobStatus(...)`    | Move a whole canonical record the page carried by reference                        |
+| `exportSessionMarkdown(id)` / `exportSessionHtml(id)`                                                 | Redacted Markdown transcript or standalone HTML report (`session_replication_v1`)  |
+| `ping()`                                                                                              | Liveness                                                                           |
 
 ## Models
 
@@ -513,12 +517,12 @@ The daemon keeps each session as an append-only event log. Four capabilities gat
 the surface that reads and exchanges it; check them with `client.supports(...)`
 before calling, because a missing capability answers `unsupported` naming it:
 
-| capability                  | gates                                                                                                               |
-| --------------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| `session_event_store_v1`    | `listSessionHeads`, `selectSessionHead`                                                                             |
+| capability                  | gates                                                                                                                                        |
+| --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `session_event_store_v1`    | `listSessionHeads`, `selectSessionHead`                                                                                                      |
 | `session_replication_v1`    | `exportSessionEvents`, `importSessionEvents`, `exportSessionMarkdown`, `exportSessionHtml`, the blob methods, and the whole-record blob pair |
-| `session_history_cursor_v1` | `getHistoryPage`                                                                                                    |
-| `structured_compaction_v1`  | nothing in this SDK; read it with `supports()` before interpreting a `compacted` record's structured summary fields |
+| `session_history_cursor_v1` | `getHistoryPage`                                                                                                                             |
+| `structured_compaction_v1`  | nothing in this SDK; read it with `supports()` before interpreting a `compacted` record's structured summary fields                          |
 
 A session may retain several heads after a rewind or a divergent import. The
 selected head is host-local: it is never replicated. When `selected_head` is
