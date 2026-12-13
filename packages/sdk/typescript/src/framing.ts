@@ -117,21 +117,44 @@ export class NdjsonDecoder<T = unknown> {
     this.buffer += text;
     this.bufferBytes += textBytes;
     const out: T[] = [];
-    let index = this.buffer.indexOf("\n");
-    while (index !== -1) {
-      const frame = this.buffer.slice(0, index);
-      const line = frame.trim();
-      const frameBytes = Buffer.byteLength(frame);
-      this.buffer = this.buffer.slice(index + 1);
-      // The newline goes with the frame, so it leaves the buffer too.
-      this.bufferBytes -= frameBytes + 1;
-      if (frameBytes > this.maxFrameBytes) {
-        this.discard();
-        throw new FrameTooLargeError("frame", this.maxFrameBytes, frameBytes);
+    const fastCap = Math.min(this.maxFrameBytes, RELEASE_FRAME_BYTES);
+    let start = 0;
+    let sawLargeFrame = false;
+    let discarded = false;
+    try {
+      let index = this.buffer.indexOf("\n", start);
+      while (index !== -1) {
+        const frame = this.buffer.slice(start, index);
+        start = index + 1;
+        // Every JS UTF-16 code unit expands to at most 3 UTF-8 bytes (4 for a
+        // 2-unit surrogate pair), so frames under `fastCap / 3` cannot exceed
+        // either `maxFrameBytes` or `RELEASE_FRAME_BYTES`.
+        if (frame.length * 3 > fastCap) {
+          const frameBytes = Buffer.byteLength(frame);
+          if (frameBytes > this.maxFrameBytes) {
+            discarded = true;
+            this.discard();
+            throw new FrameTooLargeError("frame", this.maxFrameBytes, frameBytes);
+          }
+          if (frameBytes > RELEASE_FRAME_BYTES) {
+            sawLargeFrame = true;
+          }
+        }
+        const line = frame.trim();
+        if (line !== "") out.push(JSON.parse(line));
+        index = this.buffer.indexOf("\n", start);
       }
-      if (line !== "") out.push(JSON.parse(line));
-      if (frameBytes > RELEASE_FRAME_BYTES) this.releaseLargeFrame();
-      index = this.buffer.indexOf("\n");
+    } finally {
+      if (!discarded && start > 0) {
+        if (start === this.buffer.length) {
+          this.buffer = "";
+          this.bufferBytes = 0;
+        } else {
+          this.buffer = this.buffer.slice(start);
+          this.bufferBytes = Buffer.byteLength(this.buffer);
+        }
+        if (sawLargeFrame) this.releaseLargeFrame();
+      }
     }
     // The newline never arrived: the remainder is a frame that is still growing.
     if (this.bufferBytes > this.maxResidualBytes) {

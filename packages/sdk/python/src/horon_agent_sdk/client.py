@@ -19,11 +19,10 @@ import sys
 from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any, TypedDict, cast
+from typing import TYPE_CHECKING, Any, TypedDict, cast
 
 from .errors import HarnessError
 from .framing import NdjsonDecoder, encode_frame
-from .launch import LaunchedInstance, LaunchOptions, launch_instance
 from .protocol import (
     API_VERSION_MAJOR,
     EVENT_CAPABILITIES,
@@ -46,22 +45,16 @@ from .protocol import (
     UsageTotals,
 )
 from .sockets import api_socket_path, transport_endpoint
-from .structured import (
-    StructuredOutputAttempt,
-    StructuredOutputError,
-    StructuredOutputSchema,
-    assert_retry_count,
-    build_structured_correction_prompt,
-    build_structured_prompt,
-    compile_structured_schema,
-    validate_structured_text,
-)
 from .tools import (
     SessionToolsOptions,
     ToolCallbacks,
     ToolResult,
     prepare_tools,
 )
+
+if TYPE_CHECKING:
+    from .launch import LaunchedInstance, LaunchOptions
+    from .structured import StructuredOutputAttempt, StructuredOutputSchema
 
 __all__ = [
     "A2uiEnvelopeEvent",
@@ -1114,6 +1107,8 @@ class HoronAgentClient:
         instance without credentials cannot reach a model at all. Pass
         ``LaunchOptions(inherit_logins=False)`` to start empty.
         """
+        from .launch import launch_instance
+
         instance = await launch_instance(options)
         try:
             base = connect_options or ConnectOptions()
@@ -3130,6 +3125,15 @@ class HoronAgentClient:
         corrective prompts that include the normalized validation errors and the
         prior text.
         """
+        from .structured import (
+            StructuredOutputError,
+            assert_retry_count,
+            build_structured_correction_prompt,
+            build_structured_prompt,
+            compile_structured_schema,
+            validate_structured_text,
+        )
+
         assert_retry_count(max_retries)
         validator = compile_structured_schema(schema)
         attempts: list[StructuredOutputAttempt] = []

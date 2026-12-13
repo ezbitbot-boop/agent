@@ -119,6 +119,22 @@ test("a large frame releases its storage and keeps the trailing remainder intact
   assert.deepEqual(decoder.push(Buffer.from('ng"}\n', "utf8")), [{ ev: "pong" }]);
 });
 
+test("multi-frame chunks preserve remaining frames after a mid-chunk parse error", () => {
+  const decoder = new NdjsonDecoder();
+  const wire = '{"n":1}\n{bad\n{"n":2}\n{"partial":';
+  assert.throws(() => decoder.push(wire), SyntaxError);
+  assert.equal(decoder.bufferedBytes, Buffer.byteLength('{"n":2}\n{"partial":'));
+  assert.deepEqual(decoder.push("3}\n"), [{ n: 2 }, { partial: 3 }]);
+  assert.equal(decoder.bufferedBytes, 0);
+});
+
+test("subpath entrypoints resolve without loading ajv at module import", async () => {
+  const clientMod = await import("../dist/client.js");
+  const framingMod = await import("../dist/framing.js");
+  assert.equal(clientMod.HoronAgentClient, HoronAgentClient);
+  assert.equal(framingMod.NdjsonDecoder, NdjsonDecoder);
+});
+
 test("run separates narration and final answer without splitting interleaved reasoning", async () => {
   const turn = await runFrames([
     { ev: "text_delta", message_id: "m1", text: "Checking the logs." },

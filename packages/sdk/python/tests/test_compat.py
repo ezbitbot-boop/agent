@@ -156,3 +156,23 @@ def test_readme_documents_every_stable_sdk_and_server_error_code() -> None:
     readme = README.read_text(encoding="utf-8")
     missing = [code for code in sorted({*client_error_codes(), *server_error_codes()}) if f"`{code}`" not in readme]
     assert missing == [], f"undocumented error codes: {', '.join(missing)}"
+
+
+def test_package_import_defers_jsonschema_and_resolves_all_exports() -> None:
+    import subprocess
+    import sys
+
+    script = (
+        "import json, sys, horon_agent_sdk\n"
+        "loaded_on_import = 'jsonschema' in sys.modules\n"
+        "missing = [name for name in horon_agent_sdk.__all__ if not hasattr(horon_agent_sdk, name)]\n"
+        "loaded_after_exports = 'jsonschema' in sys.modules\n"
+        "print(json.dumps({'on_import': loaded_on_import, 'after_exports': loaded_after_exports, 'missing': missing}))\n"
+    )
+    out = subprocess.check_output([sys.executable, "-c", script], text=True).strip()
+    import json
+
+    result = json.loads(out)
+    assert result["on_import"] is False
+    assert result["after_exports"] is False
+    assert result["missing"] == []

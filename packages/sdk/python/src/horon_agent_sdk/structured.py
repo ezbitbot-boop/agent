@@ -11,11 +11,12 @@ from __future__ import annotations
 
 import json
 import re
-from typing import Any, TypedDict
-
-import jsonschema
+from typing import TYPE_CHECKING, Any, TypedDict
 
 from .errors import HarnessError
+
+if TYPE_CHECKING:
+    import jsonschema
 
 StructuredOutputSchema = dict[str, Any]
 """JSON Schema accepted by :meth:`HoronAgentClient.run_structured`."""
@@ -80,12 +81,16 @@ class StructuredValidationResult:
 
 
 def _validator_for(schema: StructuredOutputSchema) -> Any:
+    import jsonschema
+
     validator_cls = jsonschema.validators.validator_for(schema, default=jsonschema.Draft202012Validator)
     return validator_cls(schema)
 
 
 def compile_structured_schema(schema: StructuredOutputSchema) -> Any:
     """Check a schema up front, so a typo fails before a model turn is spent."""
+    import jsonschema
+
     try:
         validator_cls = jsonschema.validators.validator_for(schema, default=jsonschema.Draft202012Validator)
         validator_cls.check_schema(schema)

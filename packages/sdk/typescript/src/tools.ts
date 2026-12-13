@@ -1,4 +1,5 @@
-import { Ajv, type ValidateFunction } from "ajv";
+import type { Ajv, ValidateFunction } from "ajv";
+import { createAjv } from "./ajv-lazy.js";
 import { HarnessError } from "./errors.js";
 import type { SessionToolDefinition, ToolConfiguration } from "./protocol.js";
 
@@ -44,11 +45,19 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }
 
+let toolsAjv: Ajv | undefined;
+
+function getToolsAjv(): Ajv {
+  toolsAjv ??= createAjv({ strict: false, allErrors: true, addUsedSchema: false });
+  return toolsAjv;
+}
+
 /** Validate before changing either the local callback table or the remote policy. */
 export function prepareTools(options: SessionToolsOptions): PreparedTools {
   const handlers = new Map<string, Handler>();
-  const ajv = new Ajv({ strict: false, allErrors: true, addUsedSchema: false });
-  const custom = (options.custom ?? []).map((tool) => {
+  const customInput = options.custom ?? [];
+  const ajv = customInput.length > 0 ? getToolsAjv() : undefined;
+  const custom = customInput.map((tool) => {
     if (handlers.has(tool.name)) throw new HarnessError("invalid_option", `duplicate tool: ${tool.name}`);
     if (typeof tool.execute !== "function")
       throw new HarnessError("invalid_option", `${tool.name} needs an execute callback`);
@@ -69,7 +78,7 @@ export function prepareTools(options: SessionToolsOptions): PreparedTools {
     }
     let validate: ValidateFunction;
     try {
-      validate = ajv.compile(definition.parameters);
+      validate = ajv!.compile(definition.parameters);
       if ("$async" in validate && validate.$async) throw new Error("async schemas are not supported");
     } catch (error) {
       throw new HarnessError("invalid_option", `invalid schema for ${tool.name}: ${String(error)}`);

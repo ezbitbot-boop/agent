@@ -1,64 +1,39 @@
-import { Ajv, type AnySchema, type ErrorObject, type JSONSchemaType, type ValidateFunction } from "ajv";
+import type { Ajv, ErrorObject, ValidateFunction } from "ajv";
+import { createAjv } from "./ajv-lazy.js";
 import { HarnessError } from "./errors.js";
+import {
+  formatIssue,
+  StructuredOutputError,
+  type StructuredOutputAttempt,
+  type StructuredOutputSchema,
+  type StructuredValidationIssue,
+} from "./structured-types.js";
 
-/** JSON Schema accepted by {@link HoronAgentClient.runStructured}. */
-export type StructuredOutputSchema<T = unknown> = JSONSchemaType<T> | AnySchema;
+export {
+  formatIssue,
+  StructuredOutputError,
+  type StructuredOutputAttempt,
+  type StructuredOutputSchema,
+  type StructuredValidationIssue,
+};
 
-/** A normalized parse or JSON Schema validation problem. */
-export interface StructuredValidationIssue {
-  /** JSON Pointer path to the invalid value. Empty string means the root. */
-  path: string;
-  /** Ajv keyword, or `parse` when the text was not valid JSON. */
-  keyword: string;
-  /** Human-readable validation message. */
-  message: string;
-  /** Keyword-specific validation metadata from Ajv, when available. */
-  params?: Record<string, unknown>;
+let ajvInstance: Ajv | undefined;
+
+function getAjv(): Ajv {
+  ajvInstance ??= createAjv({
+    allErrors: true,
+    coerceTypes: false,
+    removeAdditional: false,
+    useDefaults: false,
+    strict: false,
+    validateSchema: true,
+  });
+  return ajvInstance;
 }
-
-/** One model attempt made by `runStructured`. */
-export interface StructuredOutputAttempt {
-  /** One-based attempt number. */
-  attempt: number;
-  /** Raw assistant text produced for this attempt. */
-  text: string;
-  /** Empty for the successful attempt. */
-  errors: StructuredValidationIssue[];
-}
-
-/** Raised after all bounded structured-output attempts fail validation. */
-export class StructuredOutputError extends HarnessError {
-  readonly attempts: StructuredOutputAttempt[];
-  readonly validationErrors: StructuredValidationIssue[];
-  readonly lastText: string;
-
-  constructor(attempts: StructuredOutputAttempt[]) {
-    const last = attempts[attempts.length - 1];
-    const count = attempts.length;
-    const summary = last?.errors.map(formatIssue).join("; ") || "no structured output attempts ran";
-    super(
-      "structured_output_invalid",
-      `model did not produce valid structured output after ${count} attempt${count === 1 ? "" : "s"}: ${summary}`,
-    );
-    this.name = "StructuredOutputError";
-    this.attempts = attempts;
-    this.validationErrors = last?.errors ?? [];
-    this.lastText = last?.text ?? "";
-  }
-}
-
-const ajv = new Ajv({
-  allErrors: true,
-  coerceTypes: false,
-  removeAdditional: false,
-  useDefaults: false,
-  strict: false,
-  validateSchema: true,
-});
 
 export function compileStructuredSchema<T>(schema: StructuredOutputSchema<T>): ValidateFunction<T> {
   try {
-    return ajv.compile<T>(schema);
+    return getAjv().compile<T>(schema);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     throw new HarnessError("structured_schema_invalid", message);
@@ -107,11 +82,6 @@ export function assertRetryCount(maxRetries: number): void {
   if (!Number.isSafeInteger(maxRetries) || maxRetries < 0) {
     throw new HarnessError("invalid_request", "maxRetries must be a non-negative safe integer");
   }
-}
-
-export function formatIssue(issue: StructuredValidationIssue): string {
-  const path = issue.path || "/";
-  return `${path} ${issue.message}`;
 }
 
 function structuredInstructions<T>(schema: StructuredOutputSchema<T>): string {

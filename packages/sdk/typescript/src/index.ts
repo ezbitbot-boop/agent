@@ -40,5 +40,5 @@ export type {
   Transport,
   TurnResult,
 } from "./client.js";
-export { StructuredOutputError } from "./structured.js";
-export type { StructuredOutputAttempt, StructuredOutputSchema, StructuredValidationIssue } from "./structured.js";
+export { StructuredOutputError } from "./structured-types.js";
+export type { StructuredOutputAttempt, StructuredOutputSchema, StructuredValidationIssue } from "./structured-types.js";
