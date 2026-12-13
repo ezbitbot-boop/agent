@@ -31,7 +31,7 @@ horon-agent rpc --resume <session>   # 기존 세션에 붙기
 {"id":"p1","type":"response","command":"prompt","success":true}
 ```
 
-텍스트만 있는 한 턴은 이 순서로 프레임을 쓴다. `agent_start`, `turn_start`, 사용자 `message_start`와 `message_end`, 어시스턴트 `message_start`, 그 `message_update`들, 어시스턴트 `message_end`, `turn_end`, `agent_end`, 그리고 `prompt_result`와 `session_settled`. 측정한 텍스트 한 턴은 `ready`부터 `session_settled`까지 19프레임이고, 도구 한 번을 쓰는 같은 측정이 58프레임이다. 호스트는 `agent_end` 앞에 끼어드는 `extension_ui_request`도 볼 수 있으므로 무시한다.
+텍스트 대화에서는 `agent_start`에 이어 사용자의 `message_start`와 `message_end`가 오고 그 뒤에 `turn_start`가 온다. 호스트는 에이전트가 시작되는 시점부터 사용자 메시지를 수집한다. 어시스턴트가 `message_start`, `message_update`, `message_end`를 보내면 `turn_end`, `agent_end`, `prompt_result`, `session_settled`가 차례로 이어진다. 측정한 예시에서 `ready`부터 `session_settled`까지 텍스트만 보낸 경우는 19프레임이고 도구를 한 번 호출한 경우는 58프레임이었다. 호스트는 `agent_end` 앞에 오는 `extension_ui_request`를 무시한다.
 
 모든 프롬프트에 두 규칙이 적용된다.
 
