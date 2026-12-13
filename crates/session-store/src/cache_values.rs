@@ -1,5 +1,5 @@
 //! Bounded inline values or authenticated references to immutable original payloads.
-use crate::cache_io::json_error;
+use crate::cache_io::{ObservedFile, json_error};
 use crate::index::RecordRef;
 use crate::*;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -44,18 +44,32 @@ impl<T: Clone + Serialize> CachedValue<T> {
 
 impl<T: Clone + DeserializeOwned> CachedValue<T> {
     pub fn resolve(&self, store: (&SessionPaths, &SessionId), probe: &ReadProbe) -> Result<T, StoreError> {
+        let mut log = None;
+        let mut scratch = Vec::new();
+        self.resolve_with_log(store, probe, &mut log, &mut scratch)
+    }
+
+    pub fn resolve_with_log(
+        &self,
+        store: (&SessionPaths, &SessionId),
+        probe: &ReadProbe,
+        log: &mut Option<ObservedFile>,
+        scratch: &mut Vec<u8>,
+    ) -> Result<T, StoreError> {
         match self {
             Self::Inline(value) => Ok(value.clone()),
-            Self::Original(source) => source.resolve(store, probe),
+            Self::Original(source) => source.resolve_with_log(store, probe, log, scratch),
         }
     }
 }
 
 impl PayloadSource {
-    pub fn resolve<T: DeserializeOwned>(
+    pub fn resolve_with_log<T: DeserializeOwned>(
         &self,
         store: (&SessionPaths, &SessionId),
         probe: &ReadProbe,
+        log: &mut Option<ObservedFile>,
+        scratch: &mut Vec<u8>,
     ) -> Result<T, StoreError> {
         let (paths, id) = store;
         let mut payload = match &self.record.blob {
@@ -72,7 +86,7 @@ impl PayloadSource {
                 }
                 serde_json::from_slice(&bytes).map_err(json_error)?
             }
-            None => crate::index::read_record(store, &self.record, probe)?
+            None => crate::index::read_record_with_log(store, &self.record, probe, log, scratch)?
                 .payload
                 .ok_or_else(|| crate::recovery::corrupt("inline original payload absent"))?,
         };

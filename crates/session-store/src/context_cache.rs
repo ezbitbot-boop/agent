@@ -147,7 +147,9 @@ impl CachedContext {
     ) -> Result<crate::checkpoint::RecentContext, StoreError> {
         let (paths, probe) = store;
         let source = (paths, &self.session_id);
-        let mut tail = Vec::new();
+        let mut log = None;
+        let mut scratch = Vec::new();
+        let mut tail = Vec::with_capacity(self.active_count);
         if self.inline_from > 0 {
             let index = index.ok_or_else(|| crate::recovery::corrupt("active index required"))?;
             let mut active: Vec<_> = index
@@ -170,7 +172,7 @@ impl CachedContext {
                 };
                 tail.push(ProjectedMessage {
                     event_id: row.id.clone(),
-                    message: payload.resolve(source, probe)?,
+                    message: payload.resolve_with_log(source, probe, &mut log, &mut scratch)?,
                 });
             }
         }
@@ -179,20 +181,53 @@ impl CachedContext {
             return Err(crate::recovery::corrupt("active context coverage mismatch"));
         }
         let compaction = match &self.compaction {
-            Some((id, value)) => Some((id.clone(), value.resolve(source, probe)?)),
+            Some((id, value)) => Some((
+                id.clone(),
+                value.resolve_with_log(source, probe, &mut log, &mut scratch)?,
+            )),
             None => None,
         };
         let archive = match &self.archive {
-            Some(value) => Some(value.resolve(source, probe)?),
+            Some(value) => Some(value.resolve_with_log(source, probe, &mut log, &mut scratch)?),
             None => None,
         };
         Ok(crate::checkpoint::RecentContext {
             session_id: self.session_id.clone(),
             head: self.head.clone(),
-            metadata: self.metadata.resolve(source, probe)?,
+            metadata: self.metadata.resolve_with_log(source, probe, &mut log, &mut scratch)?,
             archive,
             compaction,
             tail,
+            activity_at: self.activity_at,
+        })
+    }
+
+    pub fn materialize_stub(
+        &self,
+        store: (&SessionPaths, &ReadProbe),
+    ) -> Result<crate::checkpoint::StubContext, StoreError> {
+        let (paths, probe) = store;
+        let source = (paths, &self.session_id);
+        let mut log = None;
+        let mut scratch = Vec::new();
+        let compaction = match &self.compaction {
+            Some((id, value)) => Some((
+                id.clone(),
+                value.resolve_with_log(source, probe, &mut log, &mut scratch)?,
+            )),
+            None => None,
+        };
+        let archive = match &self.archive {
+            Some(value) => Some(value.resolve_with_log(source, probe, &mut log, &mut scratch)?),
+            None => None,
+        };
+        Ok(crate::checkpoint::StubContext {
+            session_id: self.session_id.clone(),
+            head: self.head.clone(),
+            metadata: self.metadata.resolve_with_log(source, probe, &mut log, &mut scratch)?,
+            archive,
+            compaction,
+            active_count: self.active_count,
             activity_at: self.activity_at,
         })
     }

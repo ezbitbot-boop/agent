@@ -57,6 +57,19 @@ impl BlockingWriter {
         context.materialize((&self.paths, &probe), Some(&self.state.index))
     }
 
+    /// Rebuilds under this writer's already-held session lock without materializing
+    /// transcript message bodies.
+    /// # Errors
+    /// Returns original damage, invalid projection or cache I/O errors.
+    pub fn refresh_stub_cache(
+        &mut self,
+        selected: Option<&EventId>,
+        probe: ReadProbe,
+    ) -> Result<crate::checkpoint::StubContext, StoreError> {
+        let (context, _catalog) = self.repair_cache(selected, probe.clone())?;
+        context.materialize_stub((&self.paths, &probe))
+    }
+
     /// Runs one synchronous commit with the log flush and derived publication
     /// held back to its end.
     ///
@@ -234,7 +247,7 @@ impl BlockingWriter {
 
 impl WriterState {
     pub fn check_event(&self, source: (&SessionPaths, &SessionId), event: &EventEnvelope) -> Result<bool, StoreError> {
-        let existing = self.index.rows.iter().find(|old| old.id == event.event_id);
+        let existing = self.index.find(&event.event_id);
         if let Some(old) = existing {
             if old.hash != event.content_hash {
                 return Err(StoreError::hash_conflict(
@@ -245,7 +258,7 @@ impl WriterState {
             crate::index::at(source, old, &self.probe)?;
         }
         if let Some(parent) = &event.parent_event_id
-            && !self.index.rows.iter().any(|old| old.id == *parent)
+            && !self.index.contains(parent)
         {
             return Err(StoreError::invalid_request(
                 StoreErrorCode::MissingDependency,
@@ -266,7 +279,7 @@ impl WriterState {
         Ok(true)
     }
     pub fn replace(&mut self, report: &ScanReport, source: (&SessionPaths, &SessionId)) -> Result<(), StoreError> {
-        self.index = Index::from_events(&report.events)?;
+        self.index = Index::from_scanned(&report.events, &report.lengths)?;
         self.blobs.clear();
         for event in &report.events {
             if let Some(reference) = &event.payload_ref {
@@ -279,7 +292,7 @@ impl WriterState {
         Ok(())
     }
     pub fn committed(&mut self, source: (&SessionPaths, &SessionId), event: &EventEnvelope) -> Result<(), StoreError> {
-        if !self.index.rows.iter().any(|r| r.id == event.event_id) {
+        if !self.index.contains(&event.event_id) {
             self.index.push(event)?;
         }
         if let Some(reference) = &event.payload_ref {

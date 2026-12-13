@@ -99,7 +99,7 @@ fn rows(messages: &[ProjectedMessage], blobbed: &[usize]) -> Index {
             }),
         });
     }
-    Index { rows }
+    Index::from_rows(rows)
 }
 
 fn incremental(active: &[ProjectedMessage], inline: &[bool]) -> (usize, Vec<ProjectedMessage>) {
