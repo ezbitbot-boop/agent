@@ -83,6 +83,7 @@ fn build_direct_runtime(spec: DirectOpenAiCompatibleSpec) -> anyhow::Result<Open
             .with_prompt_cache_options_resolver(prompt_cache_options)
             .with_anthropic_cache_retention(anthropic_cache_retention)
             .with_stream_timeouts(spec.stream_first_event_timeout, spec.stream_idle_timeout)
+            .with_default_stream_idle_timeout(super::stream_idle_timeout_for_effort)
             .with_request_slots(spec.request_slots)
             .with_prompt_cache_retention_resolver(Arc::new(move |model: &str| {
                 super::openai::effective_prompt_cache_retention(model, configured_retention.as_deref())

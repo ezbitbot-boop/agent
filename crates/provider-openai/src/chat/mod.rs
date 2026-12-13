@@ -160,6 +160,7 @@ pub struct OpenAiCompatibleProvider {
     wire: WireProtocol,
     stream_first_event_timeout: Option<Duration>,
     stream_idle_timeout: Option<Duration>,
+    default_stream_idle_timeout: Option<fn(Option<&str>) -> Duration>,
     request_slots: Option<Arc<Semaphore>>,
 }
 
@@ -219,15 +220,9 @@ impl OpenAiCompatibleProvider {
             wire: WireProtocol::default(),
             stream_first_event_timeout: None,
             stream_idle_timeout: None,
+            default_stream_idle_timeout: None,
             request_slots: None,
         })
-    }
-
-    /// Set independent limits for startup and silence during a streamed response.
-    pub fn with_stream_timeouts(mut self, first_event: Option<Duration>, idle: Option<Duration>) -> Self {
-        self.stream_first_event_timeout = first_event;
-        self.stream_idle_timeout = idle;
-        self
     }
 
     /// Share a named profile's request limit across its runtimes and forks.
@@ -464,7 +459,7 @@ impl OpenAiCompatibleProvider {
         tools: &[ToolDefinition],
         system: &str,
         context: Option<&ProviderRequestContext>,
-    ) -> (bytes::Bytes, AnthropicCachePolicy) {
+    ) -> (bytes::Bytes, AnthropicCachePolicy, Option<Duration>) {
         let configured = self
             .reasoning_effort
             .lock()
@@ -565,6 +560,10 @@ impl OpenAiCompatibleProvider {
                 .expect("a JSON object always serializes")
                 .into(),
             policy,
+            self.stream_idle_timeout.or_else(|| {
+                self.default_stream_idle_timeout
+                    .map(|resolve| resolve(reasoning.as_deref()))
+            }),
         )
     }
 
@@ -619,7 +618,7 @@ impl OpenAiCompatibleProvider {
         loop {
             // `Bytes` so the failed-request bytes stay available to the
             // classifier without copying what was just serialized.
-            let (body, policy) = self.build_body(messages, tools, system, context);
+            let (body, policy, idle) = self.build_body(messages, tools, system, context);
             let first_deadline = self.stream_first_event_timeout.map(|budget| Instant::now() + budget);
             let session_id = context.and_then(|context| context.session_id.as_deref());
             let extended_ttl = policy.ttl.is_some();
@@ -635,11 +634,7 @@ impl OpenAiCompatibleProvider {
             let status = response.status();
             if status.is_success() {
                 let redact: Option<Arc<str>> = self.api_key.as_deref().map(Arc::from);
-                let stream = stream_timeout::apply(
-                    self.stream_for(response, redact),
-                    first_deadline,
-                    self.stream_idle_timeout,
-                );
+                let stream = stream_timeout::apply(self.stream_for(response, redact), first_deadline, idle);
                 return Ok(match permit {
                     Some(permit) => Box::pin(futures::stream::unfold(
                         (stream, permit),
@@ -1121,6 +1116,7 @@ impl OpenAiCompatibleProvider {
             wire: self.wire,
             stream_first_event_timeout: self.stream_first_event_timeout,
             stream_idle_timeout: self.stream_idle_timeout,
+            default_stream_idle_timeout: self.default_stream_idle_timeout,
             request_slots: self.request_slots.clone(),
         }
     }

@@ -81,7 +81,7 @@ pub(super) fn build(provider: &ProviderConfig) -> Preview {
         reason: unattended.1,
     };
     Preview {
-        retry_attempts: provider.max_retries,
+        retry_attempts: provider.max_retries.max(1),
         steps: vec![account, cross, unattended],
         not_covered: "Quota cooldowns and which saved accounts are currently available are held by a running daemon, so this preview does not show them.",
     }
@@ -89,7 +89,7 @@ pub(super) fn build(provider: &ProviderConfig) -> Preview {
 
 pub(super) fn render(preview: &Preview) -> String {
     let mut text = format!(
-        "Retries on a transient error come first: up to {} attempts including the first.\n\nThen, in this order:\n",
+        "Rate limit with Retry-After: up to {} attempts including the first.\n\nFailover order:\n",
         preview.retry_attempts
     );
     for step in &preview.steps {

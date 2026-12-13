@@ -97,8 +97,7 @@ impl Agent {
             };
         }
         let Some(decision) = Self::rate_limit_decision(error) else {
-            // Not a rate limit: the provider runtime already spent its own
-            // retry budget before surfacing this, so the model list is next.
+            // A transport or server error alone does not authorize replaying the request.
             return self.model_fallback_or_proceed(error);
         };
         let provider = &crate::config::config().provider;
@@ -126,22 +125,23 @@ impl Agent {
                 horon_agent_provider_core::attempt_tracker::retry_backoff_delay(attempt, 250).min(cap)
             }),
         };
+        // The configured maximum includes the original request. The turn
+        // counter only records resends, and zero disables them just like one.
+        let retry_limit = provider.max_retries.saturating_sub(1);
         match wait {
-            Some(_) if self.turn_state.rate_limit_retries() >= provider.max_retries => {
-                self.model_fallback_or_proceed(error)
-            }
+            Some(_) if self.turn_state.rate_limit_retries() >= retry_limit => self.model_fallback_or_proceed(error),
             Some(delay) => {
                 let attempt = self.turn_state.record_rate_limit_retry();
                 logging::info(&format!(
                     "Rate limited: waiting {:.1}s before retry {}/{}",
                     delay.as_secs_f64(),
                     attempt,
-                    provider.max_retries
+                    retry_limit
                 ));
                 tokio::time::sleep(delay).await;
                 ProviderErrorAction::Resend {
                     attempt,
-                    max: provider.max_retries,
+                    max: retry_limit,
                 }
             }
             None => ProviderErrorAction::Proceed,

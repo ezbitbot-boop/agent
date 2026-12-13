@@ -98,8 +98,8 @@ const SPECS: &[Spec] = &[
     },
     Spec {
         key: "provider.max_retries",
-        label: "Max request attempts",
-        env: Some(("HORON_AGENT_MAX_RETRIES", positive_u32)),
+        label: "Rate limit attempts (0 or 1 disables retries)",
+        env: Some(("HORON_AGENT_MAX_RETRIES", |raw| raw.trim().parse::<u32>().is_ok())),
         file_value: uint32,
         value: |config| config.provider.max_retries.to_string(),
     },
@@ -450,11 +450,6 @@ fn any_text(_: &str) -> bool {
 /// An environment value the daemon would accept as a whole number above zero.
 fn positive_u64(raw: &str) -> bool {
     raw.trim().parse::<u64>().is_ok_and(|value| value > 0)
-}
-
-/// An environment value the daemon would accept as a retry count above zero.
-fn positive_u32(raw: &str) -> bool {
-    raw.trim().parse::<u32>().is_ok_and(|value| value > 0)
 }
 
 /// An environment value the daemon would accept as an MCP exposure mode.

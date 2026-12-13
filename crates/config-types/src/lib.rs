@@ -1224,13 +1224,14 @@ pub struct ProviderConfig {
     /// GOOGLE_CLOUD_PROJECT". `GOOGLE_CLOUD_PROJECT` (or its legacy `_ID`
     /// alias) overrides this value. Config values are never exported to env.
     pub gemini_project: Option<String>,
-    /// Max seconds to wait for streaming data before timing out a request with
-    /// no data received. Base budget only: high reasoning efforts scale it up
+    /// Seconds between meaningful stream events unless the profile sets a limit.
+    /// Base budget only: high reasoning efforts scale it up
     /// automatically (see `horon_agent_base::provider::stream_idle_timeout_for_effort`).
     /// Default: 180. Overridable via `HORON_AGENT_STREAM_IDLE_TIMEOUT_SECS`.
     pub stream_idle_timeout_secs: u64,
-    /// Maximum request attempts for transient provider errors, including the
-    /// initial attempt. Default: 8. Overridable via `HORON_AGENT_MAX_RETRIES`.
+    /// Maximum attempts for a rate limit with a retry hint, including the
+    /// initial request. Zero and one disable retries. Default: 8.
+    /// Overridable via `HORON_AGENT_MAX_RETRIES`.
     pub max_retries: u32,
     /// Maximum exponential-backoff delay between transient-error retries.
     /// Default: 30 seconds. Overridable via `HORON_AGENT_RETRY_BACKOFF_CAP_SECS`.

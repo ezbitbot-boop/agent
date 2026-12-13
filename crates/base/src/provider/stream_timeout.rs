@@ -46,7 +46,7 @@ pub fn stream_idle_timeout_multiplier_for_effort(effort: Option<&str>) -> u32 {
 
 /// [`stream_idle_timeout`] scaled for the request's reasoning effort.
 pub fn stream_idle_timeout_for_effort(effort: Option<&str>) -> Duration {
-    stream_idle_timeout() * stream_idle_timeout_multiplier_for_effort(effort)
+    stream_idle_timeout().saturating_mul(stream_idle_timeout_multiplier_for_effort(effort))
 }
 
 /// [`stream_idle_timeout`] scaled by the maximum effort multiplier.
@@ -54,7 +54,7 @@ pub fn stream_idle_timeout_for_effort(effort: Option<&str>) -> Duration {
 /// Use this where the reasoning effort is unknown but the budget must still
 /// outlast any legitimate provider-side wait.
 pub fn max_stream_idle_timeout() -> Duration {
-    stream_idle_timeout() * MAX_STREAM_IDLE_TIMEOUT_MULTIPLIER
+    stream_idle_timeout().saturating_mul(MAX_STREAM_IDLE_TIMEOUT_MULTIPLIER)
 }
 
 #[cfg(test)]
