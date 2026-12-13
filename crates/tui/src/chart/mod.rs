@@ -12,6 +12,7 @@ use crate::theme::{Symbols, Theme};
 use crate::wrap::{self, Indented};
 
 pub mod fence;
+mod keywords;
 pub mod model;
 pub mod plan;
 pub mod render;
@@ -114,12 +115,15 @@ pub fn render_table_rows(table: &ParsedTable, theme: &Theme, symbols: Symbols, w
     }
     out.push(Indented::plain(render::clamp_line(Line::from(header_spans), total_w)));
 
-    let mut rule_str = String::new();
+    let rule_cap = widths.iter().sum::<usize>() * rule_ch.len() + widths.len().saturating_sub(1) * cross.len();
+    let mut rule_str = String::with_capacity(rule_cap);
     for (col, &col_w) in widths.iter().enumerate() {
         if col > 0 {
             rule_str.push_str(cross);
         }
-        rule_str.push_str(&rule_ch.repeat(col_w));
+        for _ in 0..col_w {
+            rule_str.push_str(rule_ch);
+        }
     }
     let mut rule_spans = Vec::new();
     if lead > 0 {
@@ -151,16 +155,36 @@ pub fn render_table_rows(table: &ParsedTable, theme: &Theme, symbols: Symbols, w
     out
 }
 
+fn push_spaces(out: &mut String, count: usize) {
+    const SPACES: &str = "                                                                ";
+    let mut remaining = count;
+    while remaining > 0 {
+        let chunk = remaining.min(SPACES.len());
+        out.push_str(&SPACES[..chunk]);
+        remaining -= chunk;
+    }
+}
+
 fn align_cell(text: &str, col_w: usize, align: ColumnAlign, ascii: bool) -> String {
     let (trunc, used) = render::truncate_cols(text, col_w, ascii);
     let pad = col_w.saturating_sub(used);
+    let mut out = String::with_capacity(trunc.len() + pad);
     match align {
-        ColumnAlign::Left => format!("{trunc}{}", " ".repeat(pad)),
-        ColumnAlign::Right => format!("{}{trunc}", " ".repeat(pad)),
+        ColumnAlign::Left => {
+            out.push_str(&trunc);
+            push_spaces(&mut out, pad);
+        }
+        ColumnAlign::Right => {
+            push_spaces(&mut out, pad);
+            out.push_str(&trunc);
+        }
         ColumnAlign::Center => {
             let left = pad / 2;
             let right = pad - left;
-            format!("{}{trunc}{}", " ".repeat(left), " ".repeat(right))
+            push_spaces(&mut out, left);
+            out.push_str(&trunc);
+            push_spaces(&mut out, right);
         }
     }
+    out
 }

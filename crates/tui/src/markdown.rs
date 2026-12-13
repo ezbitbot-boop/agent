@@ -24,11 +24,11 @@
 
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use unicode_width::UnicodeWidthStr;
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::theme::{Symbols, Theme};
 use crate::visual_blocks::{self, Ink};
-use crate::wrap::Indented;
+use crate::wrap::{self, Indented};
 
 /// Columns a code block's lines are indented by, so the block reads as one.
 const CODE_INDENT: usize = 2;
@@ -395,7 +395,7 @@ fn fence_info(line: &str) -> Option<(&'static str, &str)> {
 /// A fence with no info string draws nothing in its place: an empty row would
 /// separate the block from the text around it for no reason.
 fn fence_label(label: &str, palette: &Palette) -> Indented {
-    let mut spans = vec![Span::raw(" ".repeat(CODE_INDENT))];
+    let mut spans = vec![wrap::padding(CODE_INDENT)];
     spans.push(Span::styled(label.to_string(), palette.marker));
     Indented::new(Line::from(spans), CODE_INDENT)
 }
@@ -425,12 +425,23 @@ fn heading(line: &str) -> Option<&str> {
 
 /// Whether the line is a thematic break rather than text.
 fn is_rule(line: &str) -> bool {
-    let marks: String = line.chars().filter(|found| !found.is_whitespace()).collect();
-    if marks.chars().count() < 3 {
-        return false;
+    let mut marker = None;
+    let mut count = 0usize;
+    for found in line.chars() {
+        if found.is_whitespace() {
+            continue;
+        }
+        if !matches!(found, '-' | '*' | '_') {
+            return false;
+        }
+        match marker {
+            None => marker = Some(found),
+            Some(first) if first != found => return false,
+            _ => {}
+        }
+        count += 1;
     }
-    let first = marks.chars().next().unwrap_or('-');
-    matches!(first, '-' | '*' | '_') && marks.chars().all(|found| found == first)
+    count >= 3
 }
 
 /// The nesting depth and text of a block quote line.
@@ -457,12 +468,12 @@ enum Marker {
 
 /// The marker and text of a list item line.
 fn list_marker(line: &str) -> Option<(Marker, &str)> {
-    let digits: String = line.chars().take_while(|found| found.is_ascii_digit()).collect();
-    if !digits.is_empty() {
-        let rest = line.get(digits.len()..)?;
+    let digit_len = line.bytes().take_while(u8::is_ascii_digit).count();
+    if digit_len > 0 {
+        let rest = line.get(digit_len..)?;
         for delimiter in ['.', ')'] {
             if let Some(text) = rest.strip_prefix(delimiter).and_then(|after| after.strip_prefix(' ')) {
-                return Some((Marker::Number(format!("{digits}{delimiter}")), text));
+                return Some((Marker::Number(format!("{}{delimiter}", &line[..digit_len])), text));
             }
         }
     }
@@ -476,7 +487,7 @@ fn list_marker(line: &str) -> Option<(Marker, &str)> {
 
 /// One row of a code block: indented, tabs expanded, marks left alone.
 fn code_line(line: &str, palette: &Palette) -> Indented {
-    let mut spans = vec![Span::raw(" ".repeat(CODE_INDENT))];
+    let mut spans = vec![wrap::padding(CODE_INDENT)];
     spans.push(Span::styled(expand_tabs(line), palette.code));
     Indented::new(Line::from(spans), CODE_INDENT)
 }
@@ -486,14 +497,20 @@ fn code_line(line: &str, palette: &Palette) -> Indented {
 /// The wrapper counts cells, and a tab has no cell width of its own, so an
 /// unexpanded tab would make the row wider than the pane it was measured for.
 fn expand_tabs(line: &str) -> String {
+    if !line.contains('\t') {
+        return line.to_string();
+    }
+    const TAB_SPACES: &str = "    ";
     let mut expanded = String::with_capacity(line.len());
+    let mut column = 0usize;
     for character in line.chars() {
         if character == '\t' {
-            let column = UnicodeWidthStr::width(expanded.as_str());
             let pad = TAB - column % TAB;
-            expanded.push_str(&" ".repeat(pad));
+            expanded.push_str(&TAB_SPACES[..pad]);
+            column += pad;
         } else {
             expanded.push(character);
+            column += UnicodeWidthChar::width(character).unwrap_or(0);
         }
     }
     expanded
@@ -533,10 +550,24 @@ fn list_line(marker: Marker, text: &str, indent: usize, width: u16, palette: &Pa
     let mark_width = UnicodeWidthStr::width(mark.as_str());
     let room = usize::from(width).saturating_sub(mark_width + MIN_TEXT_COLUMNS);
     let depth = (indent / NEST_COLUMNS).min(MAX_NEST).min(room / NEST_COLUMNS);
-    let lead = format!("{}{mark}", " ".repeat(depth * NEST_COLUMNS));
+    let pad = depth * NEST_COLUMNS;
+    let lead = if pad == 0 {
+        mark
+    } else {
+        const LIST_PAD: &str = "            ";
+        let mut out = String::with_capacity(pad + mark.len());
+        let mut remaining = pad;
+        while remaining > 0 {
+            let chunk = remaining.min(LIST_PAD.len());
+            out.push_str(&LIST_PAD[..chunk]);
+            remaining -= chunk;
+        }
+        out.push_str(&mark);
+        out
+    };
     let mut spans = vec![Span::styled(lead, palette.marker)];
     spans.extend(inline(text, palette.text, palette, 0));
-    Indented::new(Line::from(spans), depth * NEST_COLUMNS + mark_width)
+    Indented::new(Line::from(spans), pad + mark_width)
 }
 
 /// Text that starts `indent` columns in, so an indented paragraph stays so.
@@ -544,7 +575,8 @@ fn with_indent(indent: usize, spans: Vec<Span<'static>>) -> Indented {
     if indent == 0 {
         return Indented::plain(Line::from(spans));
     }
-    let mut all = vec![Span::raw(" ".repeat(indent))];
+    let mut all = Vec::with_capacity(spans.len() + 1);
+    all.push(wrap::padding(indent));
     all.extend(spans);
     Indented::new(Line::from(all), indent)
 }
@@ -556,13 +588,20 @@ fn with_indent(indent: usize, spans: Vec<Span<'static>>) -> Indented {
 /// marker with no partner is the text it looks like: the half of it that has
 /// arrived while a message streams is still text the model sent.
 fn inline(text: &str, style: Style, palette: &Palette, depth: usize) -> Vec<Span<'static>> {
+    if depth > MAX_NESTING {
+        return vec![Span::styled(text.to_string(), style)];
+    }
+    if !text.bytes().any(|b| matches!(b, b'*' | b'_' | b'`')) {
+        return if text.is_empty() {
+            Vec::new()
+        } else {
+            vec![Span::styled(text.to_string(), style)]
+        };
+    }
     let mut spans: Vec<Span<'static>> = Vec::new();
     let mut plain = String::new();
     let mut rest = text;
     let mut previous: Option<char> = None;
-    if depth > MAX_NESTING {
-        return vec![Span::styled(text.to_string(), style)];
-    }
     while let Some(character) = rest.chars().next() {
         if let Some((marker, inner)) = emphasis(rest, previous, style, palette) {
             let body = &rest[marker.len()..];
@@ -584,9 +623,16 @@ fn inline(text: &str, style: Style, palette: &Palette, depth: usize) -> Vec<Span
                 }
             }
         }
-        plain.push(character);
-        rest = &rest[character.len_utf8()..];
-        previous = Some(character);
+        let after_first = &rest[character.len_utf8()..];
+        let run_len = character.len_utf8()
+            + after_first
+                .bytes()
+                .position(|b| matches!(b, b'*' | b'_' | b'`'))
+                .unwrap_or(after_first.len());
+        let chunk = &rest[..run_len];
+        plain.push_str(chunk);
+        previous = chunk.chars().next_back();
+        rest = &rest[run_len..];
     }
     push_plain(&mut spans, &mut plain, style);
     spans
