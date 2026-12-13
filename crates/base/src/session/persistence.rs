@@ -92,7 +92,20 @@ impl Session {
         Ok(session)
     }
     pub fn load_startup_stub(session_id: &str) -> Result<Self> {
-        let mut session = Self::load(session_id)?;
+        let id = horon_agent_session_store::SessionId::parse(session_id)?;
+        let paths = super::event_store::paths()?;
+        let events = paths.events_log(&id)?;
+        let mut session = if events.try_exists()? {
+            let loaded = Self::load_startup_stub_events(paths, id)?;
+            anyhow::ensure!(
+                loaded.id == session_id,
+                "session identity mismatch: requested {session_id}, found {}",
+                loaded.id
+            );
+            loaded
+        } else {
+            Self::load(session_id)?
+        };
         session.strip_transcript_for_remote_client();
         Ok(session)
     }

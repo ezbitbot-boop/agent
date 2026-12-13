@@ -21,7 +21,13 @@ impl Agent {
     /// A long-lived session must keep publishing between turns, because its next
     /// reader is a listing that should not pay a rebuild there.
     pub fn for_one_shot_run(provider: Arc<dyn Provider>, registry: Registry) -> Self {
-        let mut agent = Self::new(provider, registry);
+        Self::for_one_shot_run_in(provider, registry, None)
+    }
+
+    /// Build an Agent for a one-shot run already bound to `working_dir`, so session
+    /// bootstrap loads AGENTS.md, static prompt sources, skills, and memory once.
+    pub fn for_one_shot_run_in(provider: Arc<dyn Provider>, registry: Registry, working_dir: Option<&str>) -> Self {
+        let mut agent = Self::new_with_initial_working_dir(provider, registry, working_dir);
         agent.session.set_defer_final_cache(true);
         agent
     }
@@ -29,7 +35,12 @@ impl Agent {
     /// Build an Agent for `horon-agent run --no-session`: nothing this run
     /// does is saved, journaled or left to resume.
     pub fn for_memory_only_run(provider: Arc<dyn Provider>, registry: Registry) -> Self {
-        let mut agent = Self::new(provider, registry);
+        Self::for_memory_only_run_in(provider, registry, None)
+    }
+
+    /// Build an Agent for `horon-agent run --no-session` already bound to `working_dir`.
+    pub fn for_memory_only_run_in(provider: Arc<dyn Provider>, registry: Registry, working_dir: Option<&str>) -> Self {
+        let mut agent = Self::new_with_initial_working_dir(provider, registry, working_dir);
         agent.session.set_memory_only(true);
         crate::tool::register_session_memory_only(agent.session_id(), true);
         agent

@@ -207,7 +207,7 @@ A request goes to the client only when the client advertised that capability in 
 
 | Client capability | When advertised | When not advertised |
 |---|---|---|
-| `fs.readTextFile`, `fs.writeTextFile` | Text reads and writes of `read`, `write`, `edit`, `replace` and `apply_patch` go out as `fs/read_text_file` and `fs/write_text_file`. Unsaved buffers are read too | Reads and writes local disk directly |
+| `fs.readTextFile`, `fs.writeTextFile` | `read`, `write`, `edit`, `replace` and `apply_patch` use `fs/read_text_file` and `fs/write_text_file`, including unsaved buffers. Horon accepts CodeCompanion's `null` write acknowledgement as `{}`. Read results must be objects and explicit write errors still fail. | Reads and writes local disk directly |
 | `terminal` | A foreground `bash` (neither PTY nor background) runs through `terminal/create`, `terminal/wait_for_exit`, `terminal/output` and `terminal/release`. On timeout `terminal/kill` is sent. The `tool_call` carries the terminal | Runs locally |
 | `elicitation.form` | `ask` questions go out as an `elicitation/create` form (mode `form`) | `ask` follows `[tools] ask_policy` |
 

@@ -15,7 +15,7 @@
 
 | Keys | Action |
 | --- | --- |
-| `enter` / `shift+enter`, `alt+enter`, `ctrl+j` | Send / new line |
+| `enter`, `alt+s` / `shift+enter`, `alt+enter`, `ctrl+j` | Send / new line. With `editor.submit_on_enter = false`, plain Enter inserts a newline. Use `alt+s` to send or reopen `/settings`. |
 | `esc` | Send queued messages into the running turn; with none queued, interrupt it |
 | `ctrl+c` | Copy the mouse selection when there is one; otherwise cancel the turn, or leave when idle |
 | `ctrl+d` | Leave when the draft is empty |
@@ -85,4 +85,4 @@ Typing `@` or `~/` at the start of a word opens a list of files and folders: `@w
 
 ## Limits
 
-The client needs at least 20×6 cells. It exits `1` on a pipe. Restored sessions redraw their recent history; older compacted parts are read with `history://current`.
+Below 20×6 cells the client preserves the draft and ignores input. An approval can use the whole screen. If the action and choices still do not fit, enlarge the terminal before answering. It exits `1` on a pipe. Restored sessions redraw their recent history; older compacted parts are read with `history://current`.

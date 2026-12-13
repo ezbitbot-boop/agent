@@ -5,6 +5,22 @@ use horon_agent_message_types::StreamEvent;
 use horon_agent_provider_core::EventStream;
 use tokio::time::{Instant, timeout_at};
 
+impl super::OpenAiCompatibleProvider {
+    /// Set independent limits for startup and silence during a streamed response.
+    pub fn with_stream_timeouts(mut self, first_event: Option<Duration>, idle: Option<Duration>) -> Self {
+        self.stream_first_event_timeout = first_event;
+        self.stream_idle_timeout = idle;
+        self
+    }
+
+    /// Resolve the global idle budget at request time, using the same effort as
+    /// the wire request. A profile's explicit idle timeout is already final.
+    pub fn with_default_stream_idle_timeout(mut self, resolve: fn(Option<&str>) -> Duration) -> Self {
+        self.default_stream_idle_timeout = Some(resolve);
+        self
+    }
+}
+
 pub(super) fn first_event_error() -> anyhow::Error {
     anyhow::anyhow!("Provider stream timed out waiting for its first meaningful event")
 }
@@ -35,7 +51,7 @@ pub(super) fn apply(stream: EventStream, first: Option<Instant>, idle: Option<Du
             && represents_progress(event)
         {
             started = true;
-            deadline = idle.map(|budget| Instant::now() + budget);
+            deadline = idle.and_then(|budget| Instant::now().checked_add(budget));
         }
         Some((next, Some((stream, deadline, started))))
     }))

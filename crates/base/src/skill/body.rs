@@ -42,6 +42,18 @@ impl FileStamp {
         Ok(Self::from_metadata(&metadata))
     }
 
+    /// Stamp `path` only when it resolves to a directory, using a single metadata syscall.
+    pub(crate) fn capture_if_dir(path: &Path) -> std::io::Result<Option<Self>> {
+        let metadata = std::fs::metadata(path)?;
+        Ok(metadata.is_dir().then(|| Self::from_metadata(&metadata)))
+    }
+
+    /// Stamp `path` only when it resolves to a regular file, using a single metadata syscall.
+    pub(crate) fn capture_if_file(path: &Path) -> std::io::Result<Option<Self>> {
+        let metadata = std::fs::metadata(path)?;
+        Ok(metadata.is_file().then(|| Self::from_metadata(&metadata)))
+    }
+
     #[cfg(unix)]
     fn from_metadata(metadata: &std::fs::Metadata) -> Self {
         use std::os::unix::fs::MetadataExt;

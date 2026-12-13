@@ -86,6 +86,37 @@ test("error frames reject as HarnessError", async () => {
   await server.close();
 });
 
+test("stream-chat prints early model information and fails on a model error", async () => {
+  const server = await startMockHarness({
+    onRequest(request, send) {
+      if (request.req === "create_session") {
+        send({ v: 1, ev: "turn_done", session_id: "other" });
+        send({ v: 1, ev: "model_info", session_id: "s1", provider: "local", model: "audit" });
+        send({ v: 1, reply_to: request.id, ev: "attached", session: { session_id: "s1" } });
+      } else if (request.req === "send_message") {
+        send({ v: 1, reply_to: request.id, ev: "ok" });
+        send({ v: 1, ev: "message_accepted", session_id: "s1" });
+        send({ v: 1, ev: "error", session_id: "s1", code: "internal", message: "model rejected input" });
+        send({ v: 1, ev: "turn_done", session_id: "s1" });
+      }
+    },
+  });
+  try {
+    const proc = Bun.spawn([process.execPath, `${import.meta.dir}/../examples/stream-chat.mjs`], {
+      env: { ...process.env, HORON_AGENT_API_SOCKET: server.socketPath },
+      stdout: "pipe",
+      stderr: "pipe",
+      timeout: 4000,
+    });
+    const [code, out, err] = await Promise.all([proc.exited, proc.stdout.text(), proc.stderr.text()]);
+    assert.match(out, /local\/audit/);
+    assert.match(err, /model rejected input/);
+    assert.equal(code, 1);
+  } finally {
+    await server.close();
+  }
+});
+
 test("run() collects a full turn and auto-approves permissions", async () => {
   const server = await startMockHarness({
     onRequest(request, send) {
@@ -426,10 +457,7 @@ test("a control frame survives an overflowing ordinary flood", async () => {
     await client.ping();
 
     const { kinds, error } = await drainStream(stream);
-    assert.ok(
-      kinds.includes("permission_request"),
-      `the approval was lost in the flood: ${kinds.join(",")}`,
-    );
+    assert.ok(kinds.includes("permission_request"), `the approval was lost in the flood: ${kinds.join(",")}`);
     assert.equal(error?.code, "event_buffer_overflow");
   } finally {
     await stream.return();
@@ -459,8 +487,7 @@ test("a full control reserve closes the stream instead of dropping approvals", a
     assert.deepEqual(stream.buffered, { events: 0, bytes: 0 });
     await assert.rejects(
       () => stream.next(),
-      (error: HarnessError) =>
-        error.code === "event_buffer_overflow" && /control event reserve/.test(error.message),
+      (error: HarnessError) => error.code === "event_buffer_overflow" && /control event reserve/.test(error.message),
     );
     assert.deepEqual(await stream.next(), { value: undefined, done: true });
   } finally {

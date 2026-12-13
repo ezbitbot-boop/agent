@@ -10,6 +10,29 @@ use ratatui::text::{Line, Span};
 use crate::app::{App, Message};
 use crate::theme::Theme;
 
+/// Wrap before reserving rows so even a long approval action is fully visible.
+pub(crate) fn prompt_rows(app: &App, width: u16) -> Vec<Line<'static>> {
+    let theme = &app.theme;
+    app.prompt_lines()
+        .into_iter()
+        .enumerate()
+        .flat_map(|(index, text)| {
+            // The first line is the prompt itself; a background sets it apart
+            // from the rest of the pane.
+            let style = if index == 0 {
+                Style::default()
+                    .fg(theme.prompt.prompt_border)
+                    .bg(theme.prompt.selected_bg)
+            } else {
+                Style::default().fg(theme.prompt.prompt_text)
+            };
+            crate::wrap::wrap_line(&Line::from(text), usize::from(width))
+                .into_iter()
+                .map(move |row| row.style(style))
+        })
+        .collect()
+}
+
 /// The most queued messages drawn; the rest are counted on the last row.
 const MAX_QUEUE_ROWS: usize = 3;
 

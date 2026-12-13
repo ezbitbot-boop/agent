@@ -7,6 +7,12 @@
 
 use crate::model::SessionSummary;
 use anyhow::Result;
+use horon_agent_message_types::{ContentBlock, Role};
+use horon_agent_session_store::{
+    EventGraph, SessionMetadata, SessionPaths,
+    reader::{self, SessionSource, SourceLayout},
+};
+use horon_agent_session_types::StoredMessage;
 use horon_agent_time::{Date, Month, Timestamp};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -20,7 +26,7 @@ use std::time::Instant;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct CacheEntry {
     len: u64,
-    mtime_ns: i128,
+    modified: std::time::SystemTime,
     summary: SessionSummary,
 }
 
@@ -32,9 +38,8 @@ struct Cache {
     entries: HashMap<String, CacheEntry>,
 }
 
-// 2: `websearch` and `skill_manage` are counted as `web_search` and
-// `manage_skill`, so summaries cached under the old keys are rebuilt.
-const CACHE_VERSION: u32 = 2;
+// Version 3 keys summaries by session ID and includes event logs and snapshot journals.
+const CACHE_VERSION: u32 = 3;
 
 fn cache_path() -> Result<PathBuf> {
     let dir = horon_agent_storage::horon_agent_dir()?
@@ -42,10 +47,6 @@ fn cache_path() -> Result<PathBuf> {
         .join("productivity");
     std::fs::create_dir_all(&dir).ok();
     Ok(dir.join("summaries.json"))
-}
-
-fn sessions_dir() -> Result<PathBuf> {
-    Ok(horon_agent_storage::horon_agent_dir()?.join("sessions"))
 }
 
 /// Result of a full scan: every session summary plus scan diagnostics.
@@ -60,7 +61,8 @@ pub struct ScanResult {
 /// Scan all session transcripts, using and refreshing the incremental cache.
 pub fn scan_all() -> Result<ScanResult> {
     let started = Instant::now();
-    let dir = sessions_dir()?;
+    let home = horon_agent_storage::horon_agent_dir()?.canonicalize()?;
+    let paths = SessionPaths::new(home.join("sessions"));
 
     // Load prior cache (best-effort; ignore corruption).
     let mut cache: Cache = std::fs::read(cache_path()?)
@@ -74,32 +76,8 @@ pub fn scan_all() -> Result<ScanResult> {
         };
     }
 
-    // Enumerate candidate transcript files.
-    let mut files: Vec<(String, u64, i128)> = Vec::new();
-    if let Ok(rd) = std::fs::read_dir(&dir) {
-        for entry in rd.flatten() {
-            let path = entry.path();
-            let is_json = path
-                .extension()
-                .and_then(|e| e.to_str())
-                .map(|e| e.eq_ignore_ascii_case("json"))
-                .unwrap_or(false);
-            if !is_json {
-                continue;
-            }
-            let name = match path.file_name().and_then(|n| n.to_str()) {
-                Some(n) => n.to_string(),
-                None => continue,
-            };
-            let meta = match entry.metadata() {
-                Ok(m) => m,
-                Err(_) => continue,
-            };
-            let len = meta.len();
-            let mtime_ns = horon_agent_platform::fs::mtime_ns(&meta);
-            files.push((name, len, mtime_ns));
-        }
-    }
+    // One source per session, preferring the event log over a preserved snapshot.
+    let files = reader::sources(&paths)?;
 
     let cache_hits = AtomicU64::new(0);
     let parse_errors = AtomicU64::new(0);
@@ -107,21 +85,21 @@ pub fn scan_all() -> Result<ScanResult> {
     // Parse (or reuse cache) in parallel. Returns (filename, entry).
     let results: Vec<(String, CacheEntry)> = files
         .par_iter()
-        .filter_map(|(name, len, mtime_ns)| {
+        .filter_map(|source| {
+            let name = source.session_id.as_str();
             if let Some(prev) = cache.entries.get(name)
-                && prev.len == *len
-                && prev.mtime_ns == *mtime_ns
+                && prev.len == source.size
+                && prev.modified == source.modified
             {
                 cache_hits.fetch_add(1, Ordering::Relaxed);
-                return Some((name.clone(), prev.clone()));
+                return Some((name.to_owned(), prev.clone()));
             }
-            let path = dir.join(name);
-            match parse_session_file(&path) {
+            match read_summary(&home, &paths, source) {
                 Ok(summary) => Some((
-                    name.clone(),
+                    name.to_owned(),
                     CacheEntry {
-                        len: *len,
-                        mtime_ns: *mtime_ns,
+                        len: source.size,
+                        modified: source.modified,
                         summary,
                     },
                 )),
@@ -159,112 +137,45 @@ pub fn scan_all() -> Result<ScanResult> {
     })
 }
 
-// ---------------------------------------------------------------------------
-// Minimal transcript parsing
-//
-// We deliberately use a tolerant, partial deserialization instead of the full
-// `Session`/`StoredMessage` types so this crate stays dependency-light and keeps
-// working even if the canonical schema drifts.
-// ---------------------------------------------------------------------------
-
-#[derive(Deserialize)]
-struct RawSession {
-    #[serde(default)]
-    created_at: Option<String>,
-    #[serde(default)]
-    updated_at: Option<String>,
-    #[serde(default)]
-    working_dir: Option<String>,
-    #[serde(default)]
-    provider_key: Option<String>,
-    #[serde(default)]
-    model: Option<String>,
-    #[serde(default)]
-    messages: Vec<RawMessage>,
+fn read_summary(home: &Path, paths: &SessionPaths, source: &SessionSource) -> Result<SessionSummary> {
+    match source.layout {
+        SourceLayout::Canonical => {
+            let graph = EventGraph::open(paths, &source.session_id)?;
+            let projection = graph.replay(None)?;
+            Ok(summarize(
+                projection.metadata(),
+                projection.messages().iter().map(|row| &row.message),
+            ))
+        }
+        SourceLayout::Legacy => {
+            let snapshot = source.snapshot_source(home)?.read()?;
+            Ok(summarize(&snapshot.metadata, &snapshot.messages))
+        }
+    }
 }
 
-#[derive(Deserialize)]
-struct RawMessage {
-    #[serde(default)]
-    role: Option<String>,
-    #[serde(default)]
-    content: Vec<RawBlock>,
-    #[serde(default)]
-    timestamp: Option<String>,
-    #[serde(default)]
-    token_usage: Option<RawTokenUsage>,
-}
-
-#[derive(Deserialize)]
-struct RawTokenUsage {
-    #[serde(default)]
-    input_tokens: u64,
-    #[serde(default)]
-    output_tokens: u64,
-    #[serde(default)]
-    cache_read_input_tokens: Option<u64>,
-    #[serde(default)]
-    cache_creation_input_tokens: Option<u64>,
-}
-
-#[derive(Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
-enum RawBlock {
-    Text {
-        #[serde(default)]
-        text: String,
-    },
-    ToolUse {
-        #[serde(default)]
-        name: String,
-        #[serde(default)]
-        input: serde_json::Value,
-    },
-    Image {},
-    #[serde(other)]
-    Other,
-}
-
-fn parse_session_file(path: &Path) -> Result<SessionSummary> {
-    let bytes = std::fs::read(path)?;
-    let raw: RawSession = serde_json::from_slice(&bytes)?;
-    Ok(summarize(raw))
-}
-
-fn summarize(raw: RawSession) -> SessionSummary {
+fn summarize<'a>(metadata: &SessionMetadata, messages: impl IntoIterator<Item = &'a StoredMessage>) -> SessionSummary {
     let mut s = SessionSummary {
-        created_at: raw.created_at.clone(),
-        updated_at: raw.updated_at.clone(),
-        working_dir: raw.working_dir.clone(),
-        project: raw.working_dir.as_deref().map(project_name),
-        provider_key: raw.provider_key,
-        model: raw.model,
+        created_at: Some(metadata.created_at.to_rfc3339()),
+        updated_at: Some(metadata.updated_at.to_rfc3339()),
+        working_dir: metadata.working_dir.clone(),
+        project: metadata.working_dir.as_deref().map(project_name),
+        provider_key: metadata.provider_key.clone(),
+        model: metadata.model.clone(),
         ..Default::default()
     };
-
     let mut active_dates = std::collections::BTreeSet::new();
-    let record_time = |ts: &str, s: &mut SessionSummary, dates: &mut std::collections::BTreeSet<String>| {
-        if let Ok(at) = Timestamp::parse_rfc3339(ts) {
-            record_local(at, s, dates);
+    let mut last = None;
+    for msg in messages {
+        match msg.role {
+            Role::User => s.user_msgs += 1,
+            Role::Assistant => s.assistant_msgs += 1,
         }
-    };
-
-    for msg in &raw.messages {
-        let role = msg.role.as_deref().unwrap_or("");
-        match role {
-            "user" => s.user_msgs += 1,
-            "assistant" => s.assistant_msgs += 1,
-            _ => {}
+        if let Some(at) = msg.timestamp {
+            s.first_ts.get_or_insert_with(|| at.to_rfc3339());
+            last = Some(at);
+            record_local(at, &mut s, &mut active_dates);
         }
-
-        if let Some(ts) = &msg.timestamp {
-            if s.first_ts.is_none() {
-                s.first_ts = Some(ts.clone());
-            }
-            s.last_ts = Some(ts.clone());
-            record_time(ts, &mut s, &mut active_dates);
-        }
-
         if let Some(tu) = &msg.token_usage {
             s.input_tokens += tu.input_tokens;
             s.output_tokens += tu.output_tokens;
@@ -274,34 +185,29 @@ fn summarize(raw: RawSession) -> SessionSummary {
 
         for block in &msg.content {
             match block {
-                RawBlock::Text { text } => {
+                ContentBlock::Text { text, .. } => {
                     let len = text.chars().count() as u64;
-                    if role == "user" {
+                    if msg.role == Role::User {
                         // Skip giant tool-result-ish or reminder blobs from the
                         // human "typed" proxy; keep it to real prompts.
                         if !text.trim_start().starts_with("<system-reminder>") {
                             s.user_chars += len;
                         }
-                    } else if role == "assistant" {
+                    } else {
                         s.assistant_chars += len;
                     }
                 }
-                RawBlock::ToolUse { name, input } => {
+                ContentBlock::ToolUse { name, input, .. } => {
                     count_tool(&mut s.tools, name, input);
                 }
-                RawBlock::Image {} => s.images += 1,
-                RawBlock::Other => {}
+                ContentBlock::Image { .. } => s.images += 1,
+                _ => {}
             }
         }
     }
-
-    // Fall back to header timestamps for the activity calendar when individual
-    // messages lacked timestamps (common for imported transcripts).
-    if active_dates.is_empty()
-        && let Some(ts) = raw.updated_at.as_deref().or(raw.created_at.as_deref())
-        && let Ok(at) = Timestamp::parse_rfc3339(ts)
-    {
-        record_local(at, &mut s, &mut active_dates);
+    s.last_ts = last.map(|at| at.to_rfc3339());
+    if active_dates.is_empty() {
+        record_local(metadata.updated_at, &mut s, &mut active_dates);
     }
 
     s.active_dates = active_dates.into_iter().collect();
@@ -348,7 +254,7 @@ fn count_tool(tools: &mut BTreeMap<String, u32>, name: &str, input: &serde_json:
     }
 }
 
-/// Normalize legacy/alias tool names to their canonical identity.
+/// Count each tool under its canonical name, including calls through aliases.
 fn canonical_tool_name(name: &str) -> &str {
     match name {
         "file_read" => "read",
@@ -377,6 +283,34 @@ fn project_name(working_dir: &str) -> String {
 mod tests {
     use super::*;
     use std::collections::BTreeSet;
+
+    #[test]
+    fn a_migrated_conversation_counts_once_and_keeps_its_activity() {
+        let dir = tempfile::tempdir().expect("test home");
+        let home = dir.path().canonicalize().expect("absolute home");
+        let paths = SessionPaths::new(home.join("sessions"));
+        horon_agent_storage::ensure_dir(paths.root()).expect("sessions dir");
+        std::fs::write(
+            paths.root().join("old.json"),
+            r#"{
+            "id":"old", "created_at":"2020-01-01T00:00:00Z", "updated_at":"2020-01-02T00:00:00Z",
+            "messages":[{"id":"m1","role":"user","content":[{"type":"text","text":"한글"}]}]
+        }"#,
+        )
+        .expect("write old conversation");
+        let old = reader::sources(&paths).expect("discover snapshot");
+        assert_eq!(read_summary(&home, &paths, &old[0]).expect("snapshot").user_chars, 2);
+        old[0]
+            .snapshot_source(&home)
+            .expect("source")
+            .migrate(&paths)
+            .expect("migrate");
+        let current = reader::sources(&paths).expect("discover migrated conversation");
+        assert_eq!(current.len(), 1);
+        assert_eq!(current[0].layout, SourceLayout::Canonical);
+        let result = read_summary(&home, &paths, &current[0]).expect("event log");
+        assert_eq!((result.user_msgs, result.user_chars), (1, 2));
+    }
 
     fn buckets(at: Timestamp) -> (SessionSummary, BTreeSet<String>) {
         let mut summary = SessionSummary::default();

@@ -18,7 +18,7 @@
 //! the page's own rows, and the page's own log records plus their blobs.
 
 use crate::blobs::Disk;
-use crate::cache_io::{ReadProbe, Stamp, decode, encode, publish};
+use crate::cache_io::{ObservedFile, ReadProbe, Stamp, decode, encode, publish};
 use crate::projection_payload::Payload;
 use crate::*;
 use horon_agent_session_types::StoredMessage;
@@ -183,9 +183,14 @@ impl HistoryPages {
     pub fn position_of_event_str(&self, event: &str) -> Result<Option<usize>, StoreError> {
         let mut low = 0usize;
         let mut high = self.len();
+        if low >= high {
+            return Ok(None);
+        }
+        let mut index_file = self.probe.file(&self.path)?;
+        let mut bytes = [0u8; BY_ID_BYTES];
         while low < high {
             let middle = low + (high - low) / 2;
-            let bytes = self.read_at(self.header.by_id_at, middle, BY_ID_BYTES)?;
+            self.read_at_into(&mut index_file, self.header.by_id_at, middle, &mut bytes)?;
             let mut identity = [0u8; 16];
             identity.copy_from_slice(&bytes[0..16]);
             let found = uuid::Uuid::from_bytes(identity).to_string();
@@ -207,10 +212,15 @@ impl HistoryPages {
     pub fn position_of_message(&self, message_id: &str) -> Result<Option<usize>, StoreError> {
         let mut low = 0usize;
         let mut high = self.len();
+        if low >= high {
+            return Ok(None);
+        }
+        let mut index_file = self.probe.file(&self.path)?;
+        let mut bytes = [0u8; BY_MESSAGE_BYTES];
         while low < high {
             let middle = low + (high - low) / 2;
-            let bytes = self.read_at(self.header.by_message_at, middle, BY_MESSAGE_BYTES)?;
-            let found = self.message_at(&bytes)?;
+            self.read_at_into(&mut index_file, self.header.by_message_at, middle, &mut bytes)?;
+            let found = self.message_at_from(&mut index_file, &bytes)?;
             match found.as_bytes().cmp(message_id.as_bytes()) {
                 std::cmp::Ordering::Less => low = middle + 1,
                 std::cmp::Ordering::Greater => high = middle,
@@ -235,11 +245,18 @@ impl HistoryPages {
             ));
         }
         let mut messages = Vec::with_capacity(end - start);
+        if start == end {
+            return Ok(messages);
+        }
+        let mut index_file = self.probe.file(&self.path)?;
+        let mut log_file = self.probe.file(&self.paths.events_log(&self.id)?)?;
+        let mut row_bytes = [0u8; ROW_BYTES];
+        let mut record_scratch = Vec::new();
         for position in start..end {
-            let bytes = self.read_at(self.header.rows_at, position, ROW_BYTES)?;
-            let row = Row::decode(&bytes)?;
-            let event = self.read_record(&row)?;
-            let message = self.message_of(&event, &row)?;
+            self.read_at_into(&mut index_file, self.header.rows_at, position, &mut row_bytes)?;
+            let row = Row::decode(&row_bytes)?;
+            let event = self.read_record_from(&mut log_file, &row, &mut record_scratch)?;
+            let message = self.message_of_from(&mut index_file, &event, &row)?;
             messages.push(ProjectedMessage {
                 event_id: EventId::parse(row.event_string())?,
                 message,
@@ -285,24 +302,38 @@ impl HistoryPages {
             .ok_or_else(|| crate::recovery::corrupt("history index row offset overflow"))
     }
 
-    fn message_at(&self, record: &[u8]) -> Result<String, StoreError> {
+    fn message_at_from(&self, file: &mut ObservedFile, record: &[u8]) -> Result<String, StoreError> {
         let offset = u64::from(be32(record, 0)?);
         let length = be32(record, 4)? as usize;
         let at = self.string_span(offset, length)?;
-        let bytes = self.read_bytes(at, length)?;
+        let bytes = Self::read_bytes_from(file, at, length)?;
         String::from_utf8(bytes).map_err(|_| crate::recovery::corrupt("history index holds a non-UTF-8 message id"))
     }
     fn read_at(&self, section: u64, index: usize, width: usize) -> Result<Vec<u8>, StoreError> {
-        let offset = u64::try_from(index)
-            .ok()
-            .and_then(|index| u64::try_from(width).ok().and_then(|width| index.checked_mul(width)))
-            .and_then(|offset| section.checked_add(offset))
-            .ok_or_else(|| crate::recovery::corrupt("history index offset overflow"))?;
-        self.read_bytes(offset, width)
+        let mut file = self.probe.file(&self.path)?;
+        let mut bytes = vec![0u8; width];
+        self.read_at_into(&mut file, section, index, &mut bytes)?;
+        Ok(bytes)
     }
 
-    fn read_bytes(&self, offset: u64, length: usize) -> Result<Vec<u8>, StoreError> {
-        let mut file = self.probe.file(&self.path)?;
+    fn read_at_into(
+        &self,
+        file: &mut ObservedFile,
+        section: u64,
+        index: usize,
+        buf: &mut [u8],
+    ) -> Result<(), StoreError> {
+        let offset = u64::try_from(index)
+            .ok()
+            .and_then(|index| u64::try_from(buf.len()).ok().and_then(|width| index.checked_mul(width)))
+            .and_then(|offset| section.checked_add(offset))
+            .ok_or_else(|| crate::recovery::corrupt("history index offset overflow"))?;
+        file.seek(SeekFrom::Start(offset))?;
+        file.read_exact(buf)
+            .map_err(|_| crate::recovery::corrupt("history index is truncated"))
+    }
+
+    fn read_bytes_from(file: &mut ObservedFile, offset: u64, length: usize) -> Result<Vec<u8>, StoreError> {
         file.seek(SeekFrom::Start(offset))?;
         let mut bytes = vec![0u8; length];
         file.read_exact(&mut bytes)
@@ -310,28 +341,40 @@ impl HistoryPages {
         Ok(bytes)
     }
 
-    fn read_record(&self, row: &Row) -> Result<EventEnvelope, StoreError> {
-        let log = self.paths.events_log(&self.id)?;
-        let mut file = self.probe.file(&log)?;
+    fn read_record_from(
+        &self,
+        file: &mut ObservedFile,
+        row: &Row,
+        scratch: &mut Vec<u8>,
+    ) -> Result<EventEnvelope, StoreError> {
         file.seek(SeekFrom::Start(row.offset))?;
-        let mut bytes = Vec::new();
         let bound =
             u64::try_from(crate::MAX_RECORD_BYTES).map_err(|_| crate::recovery::corrupt("record bound overflow"))?;
         if row.length > bound {
             return Err(crate::recovery::corrupt("history index row exceeds the record bound"));
         }
-        (&mut file).take(row.length).read_to_end(&mut bytes)?;
-        let event = decode_record_line(&bytes)?;
+        scratch.clear();
+        let expected = usize::try_from(row.length).unwrap_or(0);
+        if scratch.capacity() < expected {
+            scratch.reserve(expected - scratch.capacity());
+        }
+        (&mut *file).take(row.length).read_to_end(scratch)?;
+        let event = decode_record_line(scratch)?;
         if event.session_id != self.id
             || event.event_id.as_str() != row.event_string()
-            || encode_record_line(&event)? != bytes
+            || encode_record_line(&event)? != *scratch
         {
             return Err(crate::recovery::corrupt("indexed original mismatch"));
         }
         Ok(event)
     }
 
-    fn message_of(&self, event: &EventEnvelope, row: &Row) -> Result<StoredMessage, StoreError> {
+    fn message_of_from(
+        &self,
+        index_file: &mut ObservedFile,
+        event: &EventEnvelope,
+        row: &Row,
+    ) -> Result<StoredMessage, StoreError> {
         let value = match event.body()? {
             EventBody::Inline => event.payload_value()?.clone(),
             EventBody::Blob => {
@@ -349,15 +392,15 @@ impl HistoryPages {
             Payload::Revised(payload) => payload.replacement,
             _ => return Err(crate::recovery::corrupt("indexed row is not a message record")),
         };
-        if message.id.as_bytes() != self.message_bytes(row)? {
+        if message.id.as_bytes() != self.message_bytes_from(index_file, row)? {
             return Err(crate::recovery::corrupt("indexed message identity changed"));
         }
         Ok(message)
     }
 
-    fn message_bytes(&self, row: &Row) -> Result<Vec<u8>, StoreError> {
+    fn message_bytes_from(&self, index_file: &mut ObservedFile, row: &Row) -> Result<Vec<u8>, StoreError> {
         let at = self.string_span(u64::from(row.message_offset), row.message_length as usize)?;
-        self.read_bytes(at, row.message_length as usize)
+        Self::read_bytes_from(index_file, at, row.message_length as usize)
     }
 
     fn build(

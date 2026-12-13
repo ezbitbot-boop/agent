@@ -68,9 +68,9 @@ fn tick() -> u64 {
     TICK.fetch_add(1, Ordering::Relaxed)
 }
 
-fn stamp(path: &Path) -> Option<FileStamp> {
-    match FileStamp::capture(path) {
-        Ok(stamp) => Some(stamp),
+fn stamp_if_dir(path: &Path) -> Option<FileStamp> {
+    match FileStamp::capture_if_dir(path) {
+        Ok(stamp) => stamp,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
         Err(error) => {
             crate::logging::debug(&format!("Rules: cannot stat {}: {error}", path.display()));
@@ -79,12 +79,15 @@ fn stamp(path: &Path) -> Option<FileStamp> {
     }
 }
 
-fn stamp_if_dir(path: &Path) -> Option<FileStamp> {
-    if path.is_dir() { stamp(path) } else { None }
-}
-
 fn stamp_if_file(path: &Path) -> Option<FileStamp> {
-    if path.is_file() { stamp(path) } else { None }
+    match FileStamp::capture_if_file(path) {
+        Ok(stamp) => stamp,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => {
+            crate::logging::debug(&format!("Rules: cannot stat {}: {error}", path.display()));
+            None
+        }
+    }
 }
 
 fn key_for(working_dir: Option<&Path>, omp_user: bool) -> Option<CacheKey> {

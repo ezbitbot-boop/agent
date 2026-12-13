@@ -31,7 +31,7 @@ A minimal exchange is two lines in and one line out for the acknowledgement, the
 {"id":"p1","type":"response","command":"prompt","success":true}
 ```
 
-One complete text turn writes these frames in this order: `agent_start`, `turn_start`, the user `message_start` and `message_end`, the assistant `message_start`, its `message_update` frames, the assistant `message_end`, `turn_end`, `agent_end`, then `prompt_result` and `session_settled`. A captured single-text turn is 19 frames from `ready` to `session_settled`; the same capture with one tool call is 58. A host may also see a stray `extension_ui_request` before `agent_end`, which it should ignore.
+A text turn begins with `agent_start`, the user's `message_start` and `message_end`, then `turn_start`. Start collecting the user message as soon as the agent starts. The assistant sends `message_start`, its `message_update` frames and `message_end`, followed by `turn_end`, `agent_end`, `prompt_result` and `session_settled`. A captured text turn had 19 frames from `ready` to `session_settled` and a turn with one tool call had 58. A host may also see an `extension_ui_request` before `agent_end`, which it should ignore.
 
 Two rules hold for every prompt:
 

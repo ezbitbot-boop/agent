@@ -495,16 +495,15 @@ cross_provider_failover = "countdown"
 # autonomous_failover = false
 # Route switches allowed per execution chain; 0 disables switching (default: 3)
 # autonomous_failover_max_attempts = 3
-# Max seconds to wait for streaming data before timing out a request with no
-# data received. Raise this for slow reasoning models (e.g. DeepSeek) that think
-# silently for minutes before emitting tokens. Default: 180.
-# Applies to every streaming request. Also overridable per-launch via
-# HORON_AGENT_STREAM_IDLE_TIMEOUT_SECS.
-# This is the base budget: high reasoning efforts scale it up automatically
-# (high 2x, xhigh 3x, max/swarm 4x) since they think silently for much longer.
-# stream_idle_timeout_secs = 600
-# Maximum attempts for transient 429/5xx/network failures, including the first
-# request. Retries honor Retry-After and use capped exponential backoff.
+# Seconds between meaningful stream events after the first (default: 180).
+# HORON_AGENT_STREAM_IDLE_TIMEOUT_SECS overrides this global setting.
+# A profile's stream_idle_timeout_secs takes precedence and is used as written.
+# Reasoning effort scales only the global idle limit (high 2x, xhigh 3x, max/swarm 4x).
+# Set stream_first_event_timeout_secs on a profile to limit startup separately.
+# stream_idle_timeout_secs = 180
+# Maximum attempts for a rate limit (429) with a retry hint, including the
+# initial request. Set 0 or 1 to disable retries. A 5xx or transport error
+# alone does not trigger a resend. Route switches have a separate limit.
 # Env overrides: HORON_AGENT_MAX_RETRIES, HORON_AGENT_RETRY_BACKOFF_CAP_SECS.
 # max_retries = 8
 # retry_backoff_cap_secs = 30

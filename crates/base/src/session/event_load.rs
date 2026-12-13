@@ -7,20 +7,35 @@ use horon_agent_session_store as store;
 
 impl Session {
     pub(super) fn load_events(paths: store::SessionPaths, id: store::SessionId) -> Result<Self> {
+        Self::load_events_mode(paths, id, true)
+    }
+
+    pub(super) fn load_startup_stub_events(paths: store::SessionPaths, id: store::SessionId) -> Result<Self> {
+        Self::load_events_mode(paths, id, false)
+    }
+
+    fn load_events_mode(paths: store::SessionPaths, id: store::SessionId, include_transcript: bool) -> Result<Self> {
         super::event_origin::validate_legacy_source(&paths, &id)?;
         let external_source = super::event_store::external_source(&paths, &id)?;
-        if let Some(mut session) = super::event_cache::restore(&paths, &id)? {
+        let restored = if include_transcript {
+            super::event_cache::restore(&paths, &id)?
+        } else {
+            super::event_cache::restore_startup_stub(&paths, &id)?
+        };
+        if let Some(mut session) = restored {
             session.event_state.external_source = external_source;
             return Ok(session);
         }
         let head = selected(&paths, &id)?;
         let cache = store::checkpoint::SessionCache::new(paths.clone(), store::ReadProbe::default());
-        match cache.recent(&id, head.as_ref()) {
+        match cache.coverage(&id, head.as_ref()) {
             Ok(_) => {}
             Err(error) if error.code == store::StoreErrorCode::Busy => {
                 let writer = Writer::open(paths.clone(), id.clone())?;
                 let selected = head.clone();
-                writer.call(move |writer| Ok(writer.refresh_cache(selected.as_ref(), store::ReadProbe::default())?))?;
+                writer.call(move |writer| {
+                    Ok(writer.refresh_stub_cache(selected.as_ref(), store::ReadProbe::default())?)
+                })?;
             }
             Err(error) => return Err(error.into()),
         }

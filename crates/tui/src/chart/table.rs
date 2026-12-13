@@ -4,6 +4,9 @@
 //! normalizes numeric cells into [`Dimension`]-tagged values while preserving
 //! written figures, and separates summary rows and column roles for planning.
 
+use crate::chart::keywords::{
+    COUNT_WORDS, INDEX_HEADERS, MISSING_VALUES, RATE_UNITS, SEQ_HEADERS, SEQ_TOKENS, SUMMARY_VALUES,
+};
 use crate::chart::model::Dimension;
 pub use crate::chart::model::{
     ColumnAlign, ColumnAnalysis, ColumnRole, NumberCell, ParsedCell, ParsedTable, RawCell, TableAnalysis,
@@ -19,15 +22,8 @@ pub const MAX_TABLE_COLUMNS: usize = 12;
 const MIN_TABLE_COLUMNS: usize = 2;
 const MAX_INLINE_DEPTH: usize = 8;
 
-const MISSING_LIST: &str = "-|--|---|–|—|−|n/a|na|none|null|nil|tbd";
-const SUMMARY_LIST: &str = "total|totals|grand total|subtotal|sub-total|sum|average|avg|mean|overall|합계|총계|소계|총합|평균|전체 합계|전체 평균";
-const INDEX_HEADER_LIST: &str = "#|no|no.|idx|index|rank|id|순번|순위|번호";
-const SEQ_HEADER_LIST: &str = "year|month|date|day|week|quarter|time|step|epoch|round|iteration|iter|phase|stage|run|version|release|연도|월|일|주차|분기|시간|단계|회차|버전";
-const SEQ_TOKEN_LIST: &str = "jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec|q1|q2|q3|q4";
-const COUNT_WORD_LIST: &str = "건|개|회|명|줄|행|items|files|lines|calls|runs|tests|pts";
-
-fn in_pipe_list(list: &str, needle: &str) -> bool {
-    !needle.is_empty() && list.split('|').any(|item| item == needle)
+fn in_ascii_ci_list(list: &[&str], needle: &str) -> bool {
+    !needle.is_empty() && list.iter().any(|item| item.eq_ignore_ascii_case(needle))
 }
 
 impl RawCell {
@@ -309,7 +305,7 @@ fn parse_inline_link(rest: &str) -> Option<(&str, usize)> {
 pub fn parse_cell(raw: &str) -> ParsedCell {
     let (cleaned, emphasis) = strip_inline_marks(raw);
     let text = cleaned.trim().to_string();
-    if text.is_empty() || in_pipe_list(MISSING_LIST, &text.to_ascii_lowercase()) {
+    if text.is_empty() || in_ascii_ci_list(MISSING_VALUES, &text) {
         return ParsedCell::Missing { text };
     }
     if let Some(number) = parse_figure(&text, &text, emphasis) {
@@ -570,8 +566,7 @@ fn classify_suffix(
     if let Some(seconds) = parse_duration_seconds(scaled_mag, unit_str) {
         return Some((Dimension::Duration, "s".to_string(), seconds));
     }
-    in_pipe_list(COUNT_WORD_LIST, &unit_str.to_ascii_lowercase())
-        .then(|| (Dimension::Count, unit_str.to_string(), scaled_mag))
+    in_ascii_ci_list(COUNT_WORDS, unit_str).then(|| (Dimension::Count, unit_str.to_string(), scaled_mag))
 }
 
 fn split_compact_magnitude(magnitude: f64, after_number: &str) -> (f64, &str) {
@@ -591,15 +586,17 @@ fn split_compact_magnitude(magnitude: f64, after_number: &str) -> (f64, &str) {
 }
 
 fn parse_rate_unit(unit: &str) -> Option<String> {
-    let lower = unit.to_ascii_lowercase();
-    if in_pipe_list("fps|rps|qps|tps|ops|iops|bps|kbps|mbps|gbps", &lower) {
+    if in_ascii_ci_list(RATE_UNITS, unit) {
         return Some(unit.to_string());
     }
-    match lower.as_str() {
-        "/s" | "/sec" => return Some("/s".to_string()),
-        "/m" | "/min" => return Some("/min".to_string()),
-        "/h" | "/hr" => return Some("/h".to_string()),
-        _ => {}
+    if unit.eq_ignore_ascii_case("/s") || unit.eq_ignore_ascii_case("/sec") {
+        return Some("/s".to_string());
+    }
+    if unit.eq_ignore_ascii_case("/m") || unit.eq_ignore_ascii_case("/min") {
+        return Some("/min".to_string());
+    }
+    if unit.eq_ignore_ascii_case("/h") || unit.eq_ignore_ascii_case("/hr") {
+        return Some("/h".to_string());
     }
     let (lhs, rhs) = unit.split_once('/')?;
     if lhs.is_empty() || rhs.contains('/') || !lhs.chars().all(|c| c.is_alphabetic() || c == '_' || c == '-') {
@@ -748,7 +745,7 @@ fn is_summary_row(row: &[RawCell]) -> bool {
         if cleaned.is_empty() {
             continue;
         }
-        if in_pipe_list(SUMMARY_LIST, &cleaned.to_ascii_lowercase()) {
+        if in_ascii_ci_list(SUMMARY_VALUES, cleaned) {
             return true;
         }
         if !cleaned.chars().all(|ch| ch.is_ascii_digit() || ch == '#') {
@@ -828,7 +825,7 @@ fn is_index_column(header: &str, scan: &ColScan<'_>) -> bool {
     if scan.active_rows.len() < 2 {
         return false;
     }
-    let header_is_index = in_pipe_list(INDEX_HEADER_LIST, &header.trim().to_ascii_lowercase());
+    let header_is_index = in_ascii_ci_list(INDEX_HEADERS, header.trim());
     if !header_is_index && !(scan.index == 0 && header.trim().is_empty() && scan.has_later_text) {
         return false;
     }
@@ -865,7 +862,7 @@ fn is_sequence_column(header: &str, scan: &ColScan<'_>) -> bool {
     if scan.active_rows.len() < 2 {
         return false;
     }
-    let header_is_seq = in_pipe_list(SEQ_HEADER_LIST, &header.trim().to_ascii_lowercase());
+    let header_is_seq = in_ascii_ci_list(SEQ_HEADERS, header.trim());
     let (mut seq_like, mut non_missing) = (0usize, 0usize);
     for &row_idx in scan.active_rows {
         let Some(cell) = scan.cells.get(row_idx).and_then(|row| row.get(scan.index)) else {
@@ -893,10 +890,10 @@ fn is_sequence_column(header: &str, scan: &ColScan<'_>) -> bool {
 
 fn looks_like_sequence_token(text: &str) -> bool {
     let trimmed = text.trim();
-    let lower = trimmed.to_ascii_lowercase();
-    if in_pipe_list(SEQ_TOKEN_LIST, &lower) {
+    if in_ascii_ci_list(SEQ_TOKENS, trimmed) {
         return true;
     }
+    let lower = trimmed.to_ascii_lowercase();
     if let Some(m) = trimmed.strip_suffix('월')
         && matches!(m.trim().parse::<u8>(), Ok(1..=12))
     {

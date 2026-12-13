@@ -56,6 +56,11 @@ class FrameTooLargeError(Exception):
         self.observed_bytes = observed_bytes
 
 
+def _utf8_len(text: str) -> int:
+    """UTF-8 byte length of ``text`` without allocating a bytes copy for ASCII."""
+    return len(text) if text.isascii() else len(text.encode("utf-8"))
+
+
 class NdjsonDecoder(Generic[T]):
     """Incremental newline-delimited JSON decoder.
 
@@ -87,7 +92,7 @@ class NdjsonDecoder(Generic[T]):
         text = chunk if isinstance(chunk, str) else self._text.decode(bytes(chunk))
         if text == "":
             return []
-        text_bytes = len(text.encode("utf-8"))
+        text_bytes = _utf8_len(text)
         # Refuse a chunk that cannot belong to an acceptable frame before
         # concatenating it: the concatenation would allocate a copy of a buffer
         # that is already too large. A chunk carrying a newline is let through,
@@ -100,20 +105,36 @@ class NdjsonDecoder(Generic[T]):
         self._buffer_bytes += text_bytes
 
         out: list[T] = []
-        index = self._buffer.find("\n")
-        while index != -1:
-            frame = self._buffer[:index]
-            line = frame.strip()
-            frame_bytes = len(frame.encode("utf-8"))
-            self._buffer = self._buffer[index + 1 :]
-            # The newline goes with the frame, so it leaves the buffer too.
-            self._buffer_bytes -= frame_bytes + 1
-            if frame_bytes > self._max_frame_bytes:
-                self._discard()
-                raise FrameTooLargeError("frame", self._max_frame_bytes, frame_bytes)
-            if line != "":
-                out.append(json.loads(line))
-            index = self._buffer.find("\n")
+        buf = self._buffer
+        buf_len = len(buf)
+        max_frame_bytes = self._max_frame_bytes
+        start = 0
+        discarded = False
+        try:
+            index = buf.find("\n", start)
+            while index != -1:
+                frame = buf[start:index]
+                start = index + 1
+                # Each Unicode code point encodes to at most 4 UTF-8 bytes, so
+                # frames under max_frame_bytes / 4 cannot exceed the cap.
+                if len(frame) * 4 > max_frame_bytes:
+                    frame_bytes = _utf8_len(frame)
+                    if frame_bytes > max_frame_bytes:
+                        discarded = True
+                        self._discard()
+                        raise FrameTooLargeError("frame", max_frame_bytes, frame_bytes)
+                line = frame.strip()
+                if line != "":
+                    out.append(json.loads(line))
+                index = buf.find("\n", start)
+        finally:
+            if not discarded and start > 0:
+                if start == buf_len:
+                    self._buffer = ""
+                    self._buffer_bytes = 0
+                else:
+                    self._buffer = buf[start:]
+                    self._buffer_bytes = _utf8_len(self._buffer)
 
         # The newline never arrived: the remainder is a frame that is still growing.
         if self._buffer_bytes > self._max_residual_bytes:

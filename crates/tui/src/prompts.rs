@@ -152,7 +152,7 @@ fn approval_hint(bindings: &Bindings) -> String {
         (keys::ids::PROMPT_ALLOW, "allow"),
         (keys::ids::PROMPT_ALLOW_ALWAYS, "allow always"),
         (keys::ids::PROMPT_DENY, "deny"),
-        (keys::ids::PROMPT_DISMISS, "dismiss"),
+        (keys::ids::PROMPT_DISMISS, "deny"),
     ]
     .into_iter()
     .filter_map(|(id, label)| clause(bindings, id, label))

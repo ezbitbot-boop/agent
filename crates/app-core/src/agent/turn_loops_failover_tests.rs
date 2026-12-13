@@ -337,6 +337,24 @@ async fn a_retry_after_above_the_cap_waits_exactly_the_cap_without_failover() {
 }
 
 #[tokio::test]
+async fn rate_limit_attempt_budget_includes_the_first_request() {
+    for limit in [0, 1] {
+        let sandbox = AuthTestSandbox::new().expect("isolated home");
+        write_provider_settings(&sandbox, false, 3, 30, limit);
+        let (provider, mut agent) = failover_agent(Behavior::RateLimitedThenSucceed { retry_after_secs: 0 });
+        let (tx, _events) = mpsc::unbounded_channel();
+        crate::server::register_session_event_sink(&agent.session.id, tx);
+
+        let error = agent
+            .run_turn(false)
+            .await
+            .expect_err("the initial request exhausted the budget");
+        assert!(error.to_string().contains("429 Too Many Requests"), "{error}");
+        assert_eq!(provider.calls(), 1, "limit {limit} must not replay the request");
+    }
+}
+
+#[tokio::test]
 async fn a_rate_limit_without_a_header_keeps_the_existing_error_path() {
     let sandbox = AuthTestSandbox::new().expect("isolated home");
     write_provider_settings(&sandbox, false, 3, 30, 8);

@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import os
 import pathlib
+import sys
 import tempfile
 from typing import Any
 
@@ -62,6 +63,40 @@ async def test_error_frames_raise_harness_error() -> None:
     assert caught.value.code == "unknown_session"
     await client.close()
     await server.close()
+
+
+async def test_stream_chat_exits_unsuccessfully_on_model_error() -> None:
+    def reply(request: dict[str, Any], send) -> None:
+        if request["req"] == "create_session":
+            send({"v": 1, "ev": "turn_done", "session_id": "other"})
+            send({"v": 1, "ev": "model_info", "session_id": "s1", "provider": "local", "model": "audit"})
+            send({"v": 1, "reply_to": request["id"], "ev": "attached", "session": {"session_id": "s1"}})
+        elif request["req"] == "send_message":
+            send({"v": 1, "reply_to": request["id"], "ev": "ok"})
+            send({"v": 1, "ev": "message_accepted", "session_id": "s1"})
+            send({"v": 1, "ev": "error", "session_id": "s1", "code": "internal", "message": "model rejected input"})
+            send({"v": 1, "ev": "turn_done", "session_id": "s1"})
+
+    server = await start_mock_harness(on_request=reply)
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            sys.executable,
+            str(pathlib.Path(__file__).parents[1] / "examples" / "stream_chat.py"),
+            env={**os.environ, "HORON_AGENT_API_SOCKET": server.socket_path},
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        try:
+            stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=10)
+        finally:
+            if proc.returncode is None:
+                proc.kill()
+                await proc.wait()
+        assert proc.returncode == 1
+        assert b"local/audit" in stdout
+        assert b"model rejected input" in stderr
+    finally:
+        await server.close()
 
 
 async def test_run_collects_a_full_turn_and_auto_approves_permissions() -> None:

@@ -45,9 +45,11 @@ A `base_url` that already ends with the wire path is used as is. `open-router` i
 | `auth` | `bearer`, `header` (with `auth_header`), or `none`; omitted means the type default |
 | `requires_api_key` | `false` for a keyless local endpoint |
 | `default_model` | Model used when none is chosen |
-| `[[providers.<name>.models]]` | `id` plus optional `context_window`, `input` (`["text","image"]`), `reasoning`, `reasoning_effort` |
+| `[[providers.<name>.models]]` | `id` plus optional `context_window` (a positive profile-specific limit that takes precedence over model defaults), `input` (`["text","image"]`), `reasoning`, `reasoning_effort` |
 | `headers`, `extra_body` | Extra HTTP headers / JSON merged into every request body |
 | `session_header` | Header that carries the session id, for gateways that keep one upstream conversation per session |
+| `stream_first_event_timeout_secs` | Seconds to the first meaningful event, independent of the idle limit |
+| `stream_idle_timeout_secs` | Seconds between meaningful events. A profile value overrides the global limit without effort scaling. |
 | `prompt_cache_key` | `true` always, `false` never, empty only for api.openai.com and openrouter.ai |
 
 The Chat and Responses cache key follows the session lineage, not a copy of the changing prompt. Anthropic Messages uses up to four breakpoints. `HORON_AGENT_ANTHROPIC_PROMPT_CACHE_RETENTION` accepts `long` for one hour on supported models or `off` to send none. A cache key or breakpoint does not confirm a cache hit.
@@ -88,6 +90,10 @@ Effort maps per wire: `reasoning_effort` (Chat Completions), `reasoning.effort` 
 43 OpenAI-compatible profiles are built in (`openrouter`, `zai`, `kimi`, `cerebras`, `ollama`, `lmstudio`, `nvidia-nim`, ...). `horon provider list` names them.
 
 ## When it fails
+
+`[provider] stream_idle_timeout_secs` defaults to 180 seconds. `HORON_AGENT_STREAM_IDLE_TIMEOUT_SECS` overrides this base. High effort doubles it, xhigh triples it and max or swarm uses four times the base. Keepalives and usage updates do not reset it.
+
+`[provider] max_retries` (or `HORON_AGENT_MAX_RETRIES`) limits attempts when a rate limit includes a retry hint. The default of 8 includes the first request. With 0 or 1 the agent sends the initial request only. A 5xx or connection error alone does not trigger this retry. Switching models or routes is a separate recovery path.
 
 | Symptom | Fix |
 | --- | --- |

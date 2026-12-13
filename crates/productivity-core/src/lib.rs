@@ -32,9 +32,13 @@ pub struct ProductivityOutput {
 /// PNG to `~/.horon/generated-images/productivity-<timestamp>.png`.
 pub fn generate() -> Result<ProductivityOutput> {
     let report = compute_report()?;
-    let markdown = markdown::render_markdown(&report);
+    let mut markdown = markdown::render_markdown(&report);
     let png = dashboard::render_png(&report)?;
     let png_path = save_png(&png)?;
+    markdown.push_str(&format!(
+        "\nDashboard saved on the runtime host: {}\n",
+        png_path.display()
+    ));
     Ok(ProductivityOutput {
         report,
         markdown,

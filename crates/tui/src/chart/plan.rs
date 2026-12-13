@@ -7,6 +7,9 @@
 //! tracks, and ordered sequence trend lines, while inferring metric polarity
 //! from bilingual keywords and author bold emphasis (`**...**`).
 
+use crate::chart::keywords::{
+    DELTA_HEADERS, HIGHER_EN_WORDS, HIGHER_KO_WORDS, LOWER_EN_WORDS, LOWER_KO_WORDS, LOWER_PHRASES, METRIC_HEADERS,
+};
 use crate::chart::model::{
     ChartKind, ChartPanel, ChartPoint, ChartSeries, ChartSpec, Dimension, MAX_GROUPED_SERIES, MAX_PANELS, NumberCell,
     PanelBar, ParsedCell, ParsedTable, Polarity, SCALED_PER_PANEL_NOTE, ScaleMode, TableAnalysis,
@@ -27,16 +30,6 @@ const MAX_SHARE_CATEGORIES: usize = 8;
 
 /// Minimum fraction of explicitly signed cells to classify a column as diverging.
 const DIVERGING_SIGNED_RATIO: f64 = 0.60;
-
-const METRIC_HEADER_LIST: &str = "metric|metrics|measure|measures|stat|stats|indicator|indicators|benchmark|benchmarks|criterion|criteria|item|지표|측정값|측정 항목|측정항목|항목|성능 지표|성능지표|비교 항목|비교항목";
-
-const DELTA_HEADER_LIST: &str = "delta|diff|change|changes|gain|shift|변화|증감|차이";
-const LOWER_EN_LIST: &str = "latency|p50|p90|p95|p99|duration|elapsed|runtime|wall|startup|boot|error|errors|err|fail|fails|failure|failures|crash|crashes|miss|misses|timeout|timeouts|memory|mem|rss|heap|alloc|allocs|allocation|allocations|cost|price|size|bytes|footprint|overhead|fsync|fsyncs|retry|retries|regression|regressions|leak|leaks|lag|stall|stalls";
-const LOWER_PHRASE_LIST: &str = "error rate|fail rate|failure rate|miss rate|crash rate|timeout rate|drop rate|load time|build time|compile time|response time|wait time";
-const LOWER_KO_LIST: &str = "지연|소요|경과|오류|에러|실패|크래시|타임아웃|메모리|비용|가격|크기|용량|재시도|누수|손실률|이탈률|응답시간|실행시간|처리시간|대기시간|로딩시간|빌드시간|시작시간|부팅시간";
-const HIGHER_EN_LIST: &str = "throughput|fps|tps|qps|rps|ops|iops|bandwidth|speed|speedup|pass|passed|accuracy|precision|recall|f1|score|scores|hit|hits|exp|xp|efficiency|coverage|uptime|availability|success|rate";
-const HIGHER_KO_LIST: &str =
-    "경험치|처리량|속도|성공률|통과율|정답률|적중률|점수|효율|커버리지|가동률|가용성|승률|달성률|수율";
 
 /// Analyze `table` and plan an appropriate [`ChartSpec`], or `None` when not chart-worthy.
 pub fn plan_table_chart(table: &ParsedTable) -> Option<ChartSpec> {
@@ -71,27 +64,32 @@ pub fn infer_polarity(label: &str) -> Option<Polarity> {
     if trimmed.is_empty() {
         return None;
     }
-    let lower = trimmed.to_ascii_lowercase();
-    let compact_ko: String = lower.chars().filter(|ch| !ch.is_whitespace()).collect();
-
-    if matches!(lower.as_str(), "time" | "시간" | "총 시간" | "전체 시간") {
+    if trimmed.eq_ignore_ascii_case("time") || matches!(trimmed, "시간" | "총 시간" | "전체 시간") {
         return Some(Polarity::Lower);
     }
-    if LOWER_PHRASE_LIST.split('|').any(|phrase| lower.contains(phrase))
-        || LOWER_KO_LIST.split('|').any(|sub| compact_ko.contains(sub))
+    let lower = trimmed.to_ascii_lowercase();
+    let compact_ko = (!lower.is_ascii()).then(|| lower.chars().filter(|ch| !ch.is_whitespace()).collect::<String>());
+
+    if LOWER_PHRASES.iter().any(|phrase| lower.contains(phrase))
+        || compact_ko
+            .as_deref()
+            .is_some_and(|compact| LOWER_KO_WORDS.iter().any(|sub| compact.contains(sub)))
     {
         return Some(Polarity::Lower);
     }
 
-    let words: Vec<&str> = lower
-        .split(|ch: char| !ch.is_ascii_alphanumeric())
-        .filter(|tok| !tok.is_empty())
-        .collect();
-    if words.iter().any(|word| LOWER_EN_LIST.split('|').any(|k| k == *word)) {
+    let ascii_words = || {
+        lower
+            .split(|ch: char| !ch.is_ascii_alphanumeric())
+            .filter(|tok| !tok.is_empty())
+    };
+    if ascii_words().any(|word| LOWER_EN_WORDS.contains(&word)) {
         return Some(Polarity::Lower);
     }
-    if HIGHER_KO_LIST.split('|').any(|sub| compact_ko.contains(sub))
-        || words.iter().any(|word| HIGHER_EN_LIST.split('|').any(|k| k == *word))
+    if compact_ko
+        .as_deref()
+        .is_some_and(|compact| HIGHER_KO_WORDS.iter().any(|sub| compact.contains(sub)))
+        || ascii_words().any(|word| HIGHER_EN_WORDS.contains(&word))
     {
         return Some(Polarity::Higher);
     }
@@ -665,7 +663,7 @@ fn is_delta_header(name: &str) -> bool {
         return true;
     }
     let lower = name.to_ascii_lowercase();
-    DELTA_HEADER_LIST.split('|').any(|word| lower.contains(word))
+    DELTA_HEADERS.iter().any(|word| lower.contains(word))
 }
 
 fn is_share_series(col: &ColumnAnalysis, series: &ChartSeries, category_count: usize) -> bool {
@@ -770,7 +768,7 @@ fn has_ascii_word(haystack: &str, needle: &str) -> bool {
 }
 
 fn is_metric_header(lower_trimmed: &str) -> bool {
-    !lower_trimmed.is_empty() && METRIC_HEADER_LIST.split('|').any(|item| item == lower_trimmed)
+    !lower_trimmed.is_empty() && METRIC_HEADERS.contains(&lower_trimmed)
 }
 
 fn primary_label_column(analysis: &TableAnalysis) -> Option<usize> {

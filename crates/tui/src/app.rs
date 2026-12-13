@@ -126,6 +126,8 @@ pub(crate) struct PendingSteer {
 pub struct App {
     /// The conversation so far.
     pub transcript: Transcript,
+    /// A streaming failure may echo the stop reason before the final TurnDone.
+    stopped_warning: Option<usize>,
     /// The reader's own notes on transcript messages, in a file of this
     /// client's own. Never part of a message or a harness request.
     pub(crate) notes: crate::notes::NoteStore,
@@ -138,6 +140,8 @@ pub struct App {
     pub history: History,
     /// The prompt blocking the turn, if any.
     pub prompt: Option<Prompt>,
+    /// The last frame could not show the draft or the full approval.
+    pub(crate) input_blocked: bool,
     /// Prompts that arrived while one was open, oldest first.
     ///
     /// The daemon parks one approval per call, so two parallel calls need two
@@ -478,6 +482,8 @@ impl App {
             banner: None,
             running: true,
             exit_code: 0,
+            input_blocked: false,
+            stopped_warning: None,
             pending_turn: false,
             queue: Vec::new(),
             in_flight: None,
@@ -778,6 +784,7 @@ impl App {
                 pending_soft_interrupts,
                 ..
             } => {
+                self.stopped_warning = None;
                 self.transcript.text_done();
                 self.transcript.end_running_tools();
                 self.pending_turn = false;
@@ -840,9 +847,16 @@ impl App {
                     (!matches!(reason, TurnStopReason::Interrupted)).then_some(crate::progress::Outcome::Failed);
                 if matches!(reason, TurnStopReason::Interrupted) {
                     self.transcript.push_notice(message.clone());
-                } else {
+                } else if !matches!(self.transcript.items().last(), Some(crate::transcript::Item::Warning(previous)) if previous == message)
+                {
+                    // A provider error may already have printed this turn's stop reason.
                     self.warn(message.clone());
                 }
+                self.stopped_warning = if matches!(reason, TurnStopReason::Interrupted) {
+                    None
+                } else {
+                    self.transcript.items().len().checked_sub(1)
+                };
                 // A stopped turn is still a turn that ran: the footer says how
                 // long and how much, and comes after the reason it stopped.
                 self.transcript.end_turn();
@@ -1018,13 +1032,12 @@ impl App {
                 }
             }
             ApiEvent::Error { message, .. } => {
-                // The turn is not over: the daemon follows a failed turn's
-                // error with `TurnStopped` and `TurnDone`, which close the turn
-                // state. Clearing the flag here made the next Ctrl-C quit the
-                // client while the turn was still live, which is the one thing
-                // the key must not do; closing running tool lines here would
-                // mark a call that may still finish as already ended.
-                self.warn(message.clone());
+                // Only the stop and done events close a turn. An error can also
+                // follow the stop, separated from its warning by the usage footer.
+                let previous = self.stopped_warning.take().and_then(|i| self.transcript.items().get(i));
+                if !matches!(previous, Some(crate::transcript::Item::Warning(text)) if text == message) {
+                    self.warn(message.clone());
+                }
             }
             ApiEvent::A2uiEnvelope {
                 session_id,

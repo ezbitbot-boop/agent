@@ -155,10 +155,12 @@ pub struct OpenAiCompatibleProvider {
     /// model that appears here sets `reasoning_effort` to the declared level,
     /// before the first request, unless a later explicit call overrides it.
     model_reasoning_efforts: BTreeMap<String, String>,
+    model_context_windows: BTreeMap<String, usize>,
     /// Which request and response shape this profile speaks.
     wire: WireProtocol,
     stream_first_event_timeout: Option<Duration>,
     stream_idle_timeout: Option<Duration>,
+    default_stream_idle_timeout: Option<fn(Option<&str>) -> Duration>,
     request_slots: Option<Arc<Semaphore>>,
 }
 
@@ -214,18 +216,13 @@ impl OpenAiCompatibleProvider {
             reasoning_effort: Mutex::new(None),
             service_tier: Mutex::new(None),
             model_reasoning_efforts: BTreeMap::new(),
+            model_context_windows: BTreeMap::new(),
             wire: WireProtocol::default(),
             stream_first_event_timeout: None,
             stream_idle_timeout: None,
+            default_stream_idle_timeout: None,
             request_slots: None,
         })
-    }
-
-    /// Set independent limits for startup and silence during a streamed response.
-    pub fn with_stream_timeouts(mut self, first_event: Option<Duration>, idle: Option<Duration>) -> Self {
-        self.stream_first_event_timeout = first_event;
-        self.stream_idle_timeout = idle;
-        self
     }
 
     /// Share a named profile's request limit across its runtimes and forks.
@@ -319,6 +316,12 @@ impl OpenAiCompatibleProvider {
         self
     }
 
+    /// Context limits are scoped to the profile, even for identical model IDs.
+    pub fn with_model_context_windows(mut self, windows: BTreeMap<String, usize>) -> Self {
+        self.model_context_windows = windows;
+        self
+    }
+
     /// Reasoning effort each model declares in its profile entry.
     ///
     /// The map is applied by model, so the level of the model active now (the
@@ -370,17 +373,6 @@ impl OpenAiCompatibleProvider {
     /// Fetch model IDs on explicit request using this profile's HTTP authentication.
     pub async fn fetch_models(&self) -> Result<Vec<String>> {
         model_list::fetch(self).await
-    }
-
-    /// The models this profile offers: the configured ones in their order,
-    /// then every model the last refresh found that the configuration does
-    /// not already name.
-    fn listed_models(&self) -> Vec<String> {
-        let discovered = self.discovered.read().unwrap_or_else(|poisoned| poisoned.into_inner());
-        let mut listed = Vec::with_capacity(self.models.len() + discovered.len());
-        listed.extend(self.models.iter().cloned());
-        listed.extend(discovered.iter().cloned());
-        listed
     }
 
     /// The configured base URL, without the request path.
@@ -467,7 +459,7 @@ impl OpenAiCompatibleProvider {
         tools: &[ToolDefinition],
         system: &str,
         context: Option<&ProviderRequestContext>,
-    ) -> (bytes::Bytes, AnthropicCachePolicy) {
+    ) -> (bytes::Bytes, AnthropicCachePolicy, Option<Duration>) {
         let configured = self
             .reasoning_effort
             .lock()
@@ -568,6 +560,10 @@ impl OpenAiCompatibleProvider {
                 .expect("a JSON object always serializes")
                 .into(),
             policy,
+            self.stream_idle_timeout.or_else(|| {
+                self.default_stream_idle_timeout
+                    .map(|resolve| resolve(reasoning.as_deref()))
+            }),
         )
     }
 
@@ -622,7 +618,7 @@ impl OpenAiCompatibleProvider {
         loop {
             // `Bytes` so the failed-request bytes stay available to the
             // classifier without copying what was just serialized.
-            let (body, policy) = self.build_body(messages, tools, system, context);
+            let (body, policy, idle) = self.build_body(messages, tools, system, context);
             let first_deadline = self.stream_first_event_timeout.map(|budget| Instant::now() + budget);
             let session_id = context.and_then(|context| context.session_id.as_deref());
             let extended_ttl = policy.ttl.is_some();
@@ -638,11 +634,7 @@ impl OpenAiCompatibleProvider {
             let status = response.status();
             if status.is_success() {
                 let redact: Option<Arc<str>> = self.api_key.as_deref().map(Arc::from);
-                let stream = stream_timeout::apply(
-                    self.stream_for(response, redact),
-                    first_deadline,
-                    self.stream_idle_timeout,
-                );
+                let stream = stream_timeout::apply(self.stream_for(response, redact), first_deadline, idle);
                 return Ok(match permit {
                     Some(permit) => Box::pin(futures::stream::unfold(
                         (stream, permit),
@@ -935,6 +927,15 @@ impl Provider for OpenAiCompatibleProvider {
             .clone()
     }
 
+    fn context_window(&self) -> usize {
+        let model = self.model.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        self.model_context_windows
+            .get(model.as_str())
+            .copied()
+            .or_else(|| horon_agent_provider_core::context_limit_for_model_with_provider(&model, Some(self.name())))
+            .unwrap_or(horon_agent_provider_core::DEFAULT_CONTEXT_LIMIT)
+    }
+
     fn set_model(&self, model: &str) -> Result<()> {
         self.restore_model(model)
     }
@@ -1111,9 +1112,11 @@ impl OpenAiCompatibleProvider {
             reasoning_effort: Mutex::new(self.reasoning_effort()),
             service_tier: Mutex::new(self.service_tier_override()),
             model_reasoning_efforts: self.model_reasoning_efforts.clone(),
+            model_context_windows: self.model_context_windows.clone(),
             wire: self.wire,
             stream_first_event_timeout: self.stream_first_event_timeout,
             stream_idle_timeout: self.stream_idle_timeout,
+            default_stream_idle_timeout: self.default_stream_idle_timeout,
             request_slots: self.request_slots.clone(),
         }
     }

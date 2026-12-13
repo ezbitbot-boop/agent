@@ -11,8 +11,6 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-import jsonschema
-
 from .errors import HarnessError
 from .protocol import SessionToolDefinition, ToolConfiguration
 
@@ -93,6 +91,7 @@ def _compiled_validator(schema: dict[str, Any]) -> Callable[[Any], list[str]]:
     useful: a model that passed the wrong shape reads why, the way the
     TypeScript SDK forwards Ajv's error objects.
     """
+    import jsonschema
 
     validator_cls = jsonschema.validators.validator_for(schema, default=jsonschema.Draft202012Validator)
     validator_cls.check_schema(schema)

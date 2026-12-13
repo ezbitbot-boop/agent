@@ -2238,7 +2238,9 @@ name = "horon-agent-productivity-core"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "horon-agent-platform",
+ "horon-agent-message-types",
+ "horon-agent-session-store",
+ "horon-agent-session-types",
  "horon-agent-storage",
  "horon-agent-time",
  "rayon",

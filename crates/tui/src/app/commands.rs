@@ -65,6 +65,7 @@ impl App {
                 // the defaults back while /settings kept showing the saved
                 // values. Picking a session already clears it this way.
                 self.transcript.clear();
+                self.scroll = Default::default();
                 None
             }
             Local::Context(command) => self.change_context(command, arguments),

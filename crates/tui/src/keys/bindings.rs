@@ -163,7 +163,7 @@ impl ActionSpec {
 /// This order is also declaration order in the file: the first action listed
 /// here keeps a key two actions claim.
 pub const ACTIONS: &[ActionSpec] = &[
-    ActionSpec::new(ids::APP_SUBMIT, Scope::App, &["enter"]),
+    ActionSpec::new(ids::APP_SUBMIT, Scope::App, &["enter", "alt+s"]),
     ActionSpec::new(ids::APP_CANCEL, Scope::App, &["ctrl+c"]),
     ActionSpec::new(ids::APP_INTERRUPT, Scope::App, &["esc"]),
     // `ctrl+d` follows the draft at this key alone: the app deletes forward
@@ -389,6 +389,8 @@ impl Bindings {
                     let mut keys = Vec::with_capacity(spec.default_keys.len());
                     for name in spec.default_keys {
                         match Key::parse(name) {
+                            // Preserve older keymaps that already assigned the alternate submit key.
+                            Ok(key) if *name == "alt+s" && overrides.values().any(|keys| keys.contains(&key)) => {}
                             Ok(key) => keys.push(key),
                             Err(reason) => {
                                 warnings.push(format!("the default key for `{}` is unusable: {reason}", spec.id))

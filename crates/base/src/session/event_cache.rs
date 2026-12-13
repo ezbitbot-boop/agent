@@ -188,6 +188,18 @@ pub(super) fn publish(session: &Session) -> Result<()> {
 }
 
 pub(super) fn restore(paths: &store::SessionPaths, id: &store::SessionId) -> Result<Option<Session>> {
+    restore_inner(paths, id, true)
+}
+
+pub(super) fn restore_startup_stub(paths: &store::SessionPaths, id: &store::SessionId) -> Result<Option<Session>> {
+    restore_inner(paths, id, false)
+}
+
+fn restore_inner(
+    paths: &store::SessionPaths,
+    id: &store::SessionId,
+    include_transcript: bool,
+) -> Result<Option<Session>> {
     let path = paths.session_dir(id)?.join("facade-cache.json");
     let bytes = match std::fs::read(path) {
         Ok(bytes) if bytes.len() <= 2 * 1024 * 1024 => bytes,
@@ -217,28 +229,52 @@ pub(super) fn restore(paths: &store::SessionPaths, id: &store::SessionId) -> Res
     let explicit_head = event_store::explicit_flag(paths, id)?.unwrap_or(record.explicit_head);
     let selected = explicit_head.then_some(&record.head);
     let cache = store::checkpoint::SessionCache::new(paths.clone(), store::ReadProbe::default());
-    let recent = match cache.recent(id, selected) {
-        Ok(recent) => recent,
-        Err(error) if error.code == store::StoreErrorCode::Busy => {
-            let writer = Writer::open(paths.clone(), id.clone())?;
-            let selected = selected.cloned();
-            writer.call(move |writer| Ok(writer.refresh_cache(selected.as_ref(), store::ReadProbe::default())?))?
-        }
-        Err(error) => return Err(error.into()),
+    let (head, metadata, compaction, tail, active_count) = if include_transcript {
+        let recent = match cache.recent(id, selected) {
+            Ok(recent) => recent,
+            Err(error) if error.code == store::StoreErrorCode::Busy => {
+                let writer = Writer::open(paths.clone(), id.clone())?;
+                let selected = selected.cloned();
+                writer.call(move |writer| Ok(writer.refresh_cache(selected.as_ref(), store::ReadProbe::default())?))?
+            }
+            Err(error) => return Err(error.into()),
+        };
+        let active_count = recent.tail.len();
+        (
+            recent.head,
+            recent.metadata,
+            recent.compaction,
+            Some(recent.tail),
+            active_count,
+        )
+    } else {
+        let stub = match cache.stub_context(id, selected) {
+            Ok(stub) => stub,
+            Err(error) if error.code == store::StoreErrorCode::Busy => {
+                let writer = Writer::open(paths.clone(), id.clone())?;
+                let selected = selected.cloned();
+                writer.call(move |writer| {
+                    Ok(writer.refresh_stub_cache(selected.as_ref(), store::ReadProbe::default())?)
+                })?
+            }
+            Err(error) => return Err(error.into()),
+        };
+        (stub.head, stub.metadata, stub.compaction, None, stub.active_count)
     };
-    if recent.head != record.head {
+    if head != record.head {
         return Ok(None);
     }
-    let source_metadata = recent.metadata.clone();
-    let mut value = serde_json::to_value(&recent.metadata)?;
+    let source_metadata = metadata.clone();
+    let mut value = serde_json::to_value(&metadata)?;
     let object = value.as_object_mut().context("invalid metadata")?;
     object.remove("legacy_extensions");
-    object.extend(recent.metadata.legacy_extensions);
+    object.extend(metadata.legacy_extensions);
     object.insert("id".into(), json!(id.as_str()));
-    object.insert(
-        "messages".into(),
-        json!(recent.tail.iter().map(|m| &m.message).collect::<Vec<_>>()),
-    );
+    let messages_json = match &tail {
+        Some(tail) => json!(tail.iter().map(|m| &m.message).collect::<Vec<_>>()),
+        None => json!([]),
+    };
+    object.insert("messages".into(), messages_json);
     for key in [
         "env_snapshots",
         "memory_injections",
@@ -256,8 +292,8 @@ pub(super) fn restore(paths: &store::SessionPaths, id: &store::SessionId) -> Res
     object.insert("last_pid".into(), Value::Null);
     object.insert("last_active_at".into(), Value::Null);
     let mut session: Session = serde_json::from_value(value)?;
-    if let Some((_, payload)) = &recent.compaction {
-        session.restore_event_compaction(payload, (record.active_start, record.active_start + recent.tail.len()));
+    if let Some((_, payload)) = &compaction {
+        session.restore_event_compaction(payload, (record.active_start, record.active_start + active_count));
     }
     session.event_state = event_store::EventState {
         source_metadata: Some(source_metadata),
@@ -594,6 +630,46 @@ mod tests {
         let rows = store::catalog::list(&paths, store::ReadProbe::default())?;
         assert_eq!(rows.len(), 1);
         assert!(!paths.root().join(".catalog.dirty").join(id.as_str()).exists());
+        Ok(())
+    }
+
+    #[test]
+    fn startup_stub_matches_full_load_stripped_state() -> Result<()> {
+        let _lock = lock_env();
+        let (_home_dir, home_path) = canonical_tempdir("horon-agent-stub-eq-")?;
+        let _home = EnvVarGuard::set("HORON_HOME", &home_path);
+        let mut session = Session::create_with_id(
+            "stub_equivalence_session".to_string(),
+            None,
+            Some("stub test title".to_string()),
+        );
+        session.working_dir = Some("/tmp/stub-eq-project".to_string());
+        session.model = Some("gpt-5.4".to_string());
+        for idx in 0..40 {
+            let role = if idx % 2 == 0 { Role::User } else { Role::Assistant };
+            session.add_message(role, text(&format!("turn {idx} {}", "x".repeat(600))));
+        }
+        session.save()?;
+        let session_id = session.id.clone();
+        drop(session);
+
+        let mut reference = Session::load(&session_id)?;
+        reference.strip_transcript_for_remote_client();
+        let stub = Session::load_startup_stub(&session_id)?;
+
+        assert_eq!(stub.id, reference.id);
+        assert_eq!(stub.title, reference.title);
+        assert_eq!(stub.working_dir, reference.working_dir);
+        assert_eq!(stub.model, reference.model);
+        assert_eq!(stub.active_context().len(), 0);
+        assert!(stub.persist_state.transcript_stripped);
+        assert_eq!(stub.event_state.head, reference.event_state.head);
+        assert_eq!(stub.event_state.active_start, reference.event_state.active_start);
+        assert_eq!(
+            stub.event_state.auxiliary_digest,
+            reference.event_state.auxiliary_digest
+        );
+        assert_eq!(stub.event_state.source_metadata, reference.event_state.source_metadata);
         Ok(())
     }
 }

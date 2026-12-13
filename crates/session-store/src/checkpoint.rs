@@ -23,6 +23,18 @@ pub struct RecentContext {
     pub activity_at: Timestamp,
 }
 
+/// Metadata, compaction, and active-count summary without transcript message bodies.
+#[derive(Clone, Debug)]
+pub struct StubContext {
+    pub session_id: SessionId,
+    pub head: EventId,
+    pub metadata: SessionMetadata,
+    pub archive: Option<ArchiveChangedPayload>,
+    pub compaction: Option<(EventId, CompactedPayload)>,
+    pub active_count: usize,
+    pub activity_at: Timestamp,
+}
+
 /// Physical inline coverage, not a provider context cut or a history limit.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ContextCoverage {
@@ -109,6 +121,15 @@ impl SessionCache {
     pub fn recent(&self, id: &SessionId, selected: Option<&EventId>) -> Result<RecentContext, StoreError> {
         let checkpoint = self.ensure(id, selected)?;
         self.materialize(&checkpoint.context)
+    }
+
+    /// Resolves head, metadata, archive, compaction, and active message count without
+    /// materializing transcript bodies from the original log.
+    /// # Errors
+    /// Returns the same repair/ownership errors as `recent`.
+    pub fn stub_context(&self, id: &SessionId, selected: Option<&EventId>) -> Result<StubContext, StoreError> {
+        let checkpoint = self.ensure(id, selected)?;
+        checkpoint.context.materialize_stub((&self.paths, &self.probe))
     }
 
     /// Inspects coverage without materializing original message or metadata bodies.
@@ -210,9 +231,7 @@ impl SessionCache {
         let directory = self.paths.session_dir(id)?;
         let index = Index::parse(&self.probe.read(&directory.join("sparse-index.jsonl"))?)?;
         let row = index
-            .rows
-            .iter()
-            .find(|r| r.id == *event)
+            .find(event)
             .ok_or_else(|| StoreError::invalid_request(StoreErrorCode::MissingDependency, "event absent"))?;
         crate::index::at((&self.paths, id), row, &self.probe)
     }
@@ -263,7 +282,7 @@ impl SessionCache {
             self.probe.read(&self.paths.blob_file(id, &reference.sha256)?)
         })?;
         let projection = graph.replay(selected)?;
-        let mut index = Index::from_events(&report.events)?;
+        let mut index = Index::from_scanned(&report.events, &report.lengths)?;
         index.project(&graph, &projection)?;
         let context = CachedContext::build(&graph, &projection, &index)?;
         let tools = ToolHistory::from_messages(projection.messages())?;
@@ -344,7 +363,7 @@ impl BlockingWriter {
         // source only: `head` here is never treated as a selection.
         let shared = graph.shared_head()?;
         let projection = graph.replay(Some(&shared))?;
-        let mut index = Index::from_events(&report.events)?;
+        let mut index = Index::from_scanned(&report.events, &report.lengths)?;
         index.project(&graph, &projection)?;
         let mut context = CachedContext::build(&graph, &projection, &index)?;
         // Display fields follow the newest persisted record across every

@@ -163,8 +163,12 @@ pub fn resolve_root_session_id(session_id: &str) -> String {
     let Ok(map) = SUBAGENT_ALIASES.lock() else {
         return session_id.to_string();
     };
-    let mut current = session_id.to_string();
+    let Some(first_parent) = map.get(session_id) else {
+        return session_id.to_string();
+    };
     let mut visited = HashSet::new();
+    visited.insert(session_id.to_string());
+    let mut current = first_parent.clone();
     while let Some(parent) = map.get(&current) {
         if !visited.insert(current.clone()) {
             break;
@@ -183,10 +187,10 @@ pub fn start_session(ctx: &SessionMemoryContext, config: &Config) {
         return;
     }
     let backend = ctx.effective_backend(config);
-    let key = session_key_for(ctx, backend);
     if !backend.is_pluggable() || ctx.ephemeral {
         return;
     }
+    let key = session_key_for(ctx, backend);
     let already_started = {
         let mut map = SESSION_STATES.lock().unwrap_or_else(|p| p.into_inner());
         let state = map.entry(key.clone()).or_default();
@@ -243,13 +247,18 @@ pub fn start_session(ctx: &SessionMemoryContext, config: &Config) {
 /// Returns `None` for `Off` and `Wiki` (`Wiki` keeps Horon's existing prompt path).
 pub fn build_developer_instructions(ctx: &SessionMemoryContext, config: &Config) -> Option<String> {
     let backend = ctx.effective_backend(config);
-    let identity = ProjectIdentity::from_working_dir(ctx.working_dir.as_deref());
-    let key = session_key_for(ctx, backend);
     match backend {
         MemoryBackendKind::Off | MemoryBackendKind::Wiki => None,
-        MemoryBackendKind::Sharpshooter => sharpshooter::build_developer_instructions(&identity, &config.sharpshooter),
-        MemoryBackendKind::Local => local::build_developer_instructions(&identity, &config.memories),
+        MemoryBackendKind::Sharpshooter => {
+            let identity = ProjectIdentity::from_working_dir(ctx.working_dir.as_deref());
+            sharpshooter::build_developer_instructions(&identity, &config.sharpshooter)
+        }
+        MemoryBackendKind::Local => {
+            let identity = ProjectIdentity::from_working_dir(ctx.working_dir.as_deref());
+            local::build_developer_instructions(&identity, &config.memories)
+        }
         MemoryBackendKind::Mnemopi => {
+            let key = session_key_for(ctx, backend);
             let mut out = mnemopi::developer_instructions().to_string();
             if let Ok(map) = SESSION_STATES.lock()
                 && let Some(state) = map.get(&key)
@@ -261,6 +270,7 @@ pub fn build_developer_instructions(ctx: &SessionMemoryContext, config: &Config)
             Some(out)
         }
         MemoryBackendKind::Hindsight => {
+            let key = session_key_for(ctx, backend);
             let (models, recall_block) = match SESSION_STATES.lock() {
                 Ok(map) => map
                     .get(&key)
@@ -298,14 +308,13 @@ pub async fn prepare_turn_memory_with_context(
     recent_context: impl FnOnce(usize) -> Option<String>,
 ) -> (Option<(String, usize, Vec<String>)>, Option<String>) {
     let backend = ctx.effective_backend(config);
-    let key = session_key_for(ctx, backend);
-
     if ctx.is_subagent()
         || ctx.ephemeral
         || !matches!(backend, MemoryBackendKind::Mnemopi | MemoryBackendKind::Hindsight)
     {
         return (None, None);
     }
+    let key = session_key_for(ctx, backend);
     let (pending_reminder, done, switched) = {
         let mut map = SESSION_STATES.lock().unwrap_or_else(|p| p.into_inner());
         let state = map.entry(key.clone()).or_default();
@@ -592,11 +601,14 @@ pub async fn tool_learn_lesson(
 /// Route `read memory://...` for non-Wiki backends.
 pub fn read_memory_url(ctx: &SessionMemoryContext, config: &Config, target: &str) -> Result<String> {
     let backend = ctx.effective_backend(config);
-    let identity = ProjectIdentity::from_working_dir(ctx.working_dir.as_deref());
     match backend {
         MemoryBackendKind::Off => bail!("Memory backend is off for this session."),
-        MemoryBackendKind::Local => local::read_memory_url(&identity, target),
+        MemoryBackendKind::Local => {
+            let identity = ProjectIdentity::from_working_dir(ctx.working_dir.as_deref());
+            local::read_memory_url(&identity, target)
+        }
         MemoryBackendKind::Mnemopi => {
+            let identity = ProjectIdentity::from_working_dir(ctx.working_dir.as_deref());
             let banks = mnemopi::schema::ResolvedMnemopiBanks::resolve(&identity, &config.mnemopi)?;
             mnemopi::store::read_memory_url(&banks, target)
         }
@@ -605,7 +617,10 @@ pub fn read_memory_url(ctx: &SessionMemoryContext, config: &Config, target: &str
                 "HINDSIGHT_UNADDRESSABLE: Hindsight memories cannot be read via `memory://<id>` URLs. Use the `recall` or `reflect` tool instead."
             )
         }
-        MemoryBackendKind::Sharpshooter => sharpshooter::read_memory_url(&identity, target),
+        MemoryBackendKind::Sharpshooter => {
+            let identity = ProjectIdentity::from_working_dir(ctx.working_dir.as_deref());
+            sharpshooter::read_memory_url(&identity, target)
+        }
         MemoryBackendKind::Wiki => bail!("Wiki memory URLs are handled by the wiki reader."),
     }
 }

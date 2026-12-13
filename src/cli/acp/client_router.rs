@@ -178,10 +178,11 @@ impl ClientCalls {
     }
 }
 
-/// A client answer the daemon can use: an object result, or the client's own
-/// error. Anything else is reported as an internal error rather than passed on.
+/// Forward object results and client errors. CodeCompanion acknowledges a
+/// successful write with JSON null. Only this method has no result data to lose.
 pub(super) fn answer_for_daemon(method: &str, result: std::result::Result<Value, RpcError>) -> ClientAnswerWire {
     match result {
+        Ok(Value::Null) if method == "fs/write_text_file" => ClientAnswerWire::Result(json!({})),
         Ok(value) if value.is_object() => ClientAnswerWire::Result(value),
         Ok(value) => ClientAnswerWire::Error(ClientRpcError {
             code: JSONRPC_INTERNAL_ERROR,
@@ -347,6 +348,25 @@ impl AcpRuntime {
                 let _ = written.send(());
                 Ok(())
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn empty_write_acknowledgement_succeeds_but_invalid_file_results_fail() {
+        assert_eq!(
+            answer_for_daemon("fs/write_text_file", Ok(Value::Null)),
+            ClientAnswerWire::Result(json!({}))
+        );
+        for (method, value) in [("fs/read_text_file", Value::Null), ("fs/write_text_file", json!(false))] {
+            let ClientAnswerWire::Error(error) = answer_for_daemon(method, Ok(value)) else {
+                panic!("invalid {method} result reported success");
+            };
+            assert_eq!(error.code, JSONRPC_INTERNAL_ERROR);
         }
     }
 }

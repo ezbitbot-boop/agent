@@ -6,19 +6,14 @@ import net from "node:net";
 import { EventEmitter } from "node:events";
 import { NdjsonDecoder, encodeFrame } from "./framing.js";
 import { apiSocketPath, transportEndpoint } from "./sockets.js";
-import { launchInstance, type LaunchOptions, type LaunchedInstance } from "./launch.js";
+import type { LaunchOptions, LaunchedInstance } from "./launch.js";
 import { HarnessError } from "./errors.js";
 import { ToolCallbacks, prepareTools, type SessionToolsOptions, type ToolResult } from "./tools.js";
 import {
-  assertRetryCount,
-  buildStructuredCorrectionPrompt,
-  buildStructuredPrompt,
-  compileStructuredSchema,
   StructuredOutputError,
-  validateStructuredText,
   type StructuredOutputAttempt,
   type StructuredOutputSchema,
-} from "./structured.js";
+} from "./structured-types.js";
 import {
   API_VERSION_MAJOR,
   ADVERTISED_CAPABILITIES,
@@ -534,6 +529,7 @@ export class HoronAgentClient extends EventEmitter {
    * `inheritLogins: false` to start empty.
    */
   static async launch(options: LaunchOptions & ConnectOptions = {}): Promise<HoronAgentClient> {
+    const { launchInstance } = await import("./launch.js");
     const instance = await launchInstance(options);
     try {
       const client = await HoronAgentClient.connect({
@@ -2723,6 +2719,13 @@ export class HoronAgentClient extends EventEmitter {
     options: RunStructuredOptions<T>,
   ): Promise<StructuredTurnResult<T>> {
     const { schema, maxRetries = 2, ...runOptions } = options;
+    const {
+      assertRetryCount,
+      buildStructuredCorrectionPrompt,
+      buildStructuredPrompt,
+      compileStructuredSchema,
+      validateStructuredText,
+    } = await import("./structured.js");
     assertRetryCount(maxRetries);
     const validate = compileStructuredSchema(schema);
     const attempts: StructuredOutputAttempt[] = [];

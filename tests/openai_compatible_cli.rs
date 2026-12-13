@@ -811,6 +811,41 @@ async fn run_add_dir_refuses_a_missing_directory_before_the_model_call() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn global_idle_limit_interrupts_a_stalled_stream_without_a_profile_override() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let home = Home::new();
+    home.write_config(&format!("http://{}/v1", listener.local_addr().unwrap()));
+    let provider = tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        read_request(&mut socket).await.unwrap();
+        socket
+            .write_all(
+                b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n\
+                  data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"first\"}}]}\n\n",
+            )
+            .await
+            .unwrap();
+        let _ = socket.read(&mut [0]).await;
+    });
+    let output = home
+        .run_with_env(
+            &["run", "hi", "--no-session", "--no-update", "--json", "--max-time", "10"],
+            &[
+                ("HORON_AGENT_STREAM_IDLE_TIMEOUT_SECS", "1"),
+                ("HORON_AGENT_MAX_RETRIES", "0"),
+            ],
+        )
+        .await;
+    provider.abort();
+    assert_eq!(output.status.code(), Some(1), "{}", text(&output.stderr));
+    let error: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(
+        error["message"].as_str().unwrap().contains("stream idle timeout"),
+        "{error}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn max_time_disconnects_stalled_provider_and_reports_the_deadline() {
     let home = Home::new();
     for output_mode in [None, Some("--json"), Some("--ndjson")] {

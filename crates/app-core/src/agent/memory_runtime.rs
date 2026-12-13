@@ -571,9 +571,10 @@ impl Agent {
                     "pipeline_active": crate::memory_agent::is_active(),
                 });
                 let msg = format!(
-                    "Memory: {} (backend: {})",
-                    if self.memory_enabled() { "on" } else { "off" },
-                    backend.as_str()
+                    "Memory: {} (backend: {}, session: {})",
+                    if backend == MemoryBackendKind::Off { "off" } else { "on" },
+                    backend.as_str(),
+                    if self.memory_enabled() { "allowed" } else { "disabled" }
                 );
                 return Ok((data, msg));
             }

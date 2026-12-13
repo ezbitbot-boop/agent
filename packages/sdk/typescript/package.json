@@ -11,7 +11,44 @@
 		".": {
 			"types": "./dist/index.d.ts",
 			"default": "./dist/index.js"
-		}
+		},
+		"./client": {
+			"types": "./dist/client.d.ts",
+			"default": "./dist/client.js"
+		},
+		"./protocol": {
+			"types": "./dist/protocol.d.ts",
+			"default": "./dist/protocol.js"
+		},
+		"./framing": {
+			"types": "./dist/framing.d.ts",
+			"default": "./dist/framing.js"
+		},
+		"./sockets": {
+			"types": "./dist/sockets.d.ts",
+			"default": "./dist/sockets.js"
+		},
+		"./errors": {
+			"types": "./dist/errors.d.ts",
+			"default": "./dist/errors.js"
+		},
+		"./binary": {
+			"types": "./dist/binary.d.ts",
+			"default": "./dist/binary.js"
+		},
+		"./launch": {
+			"types": "./dist/launch.d.ts",
+			"default": "./dist/launch.js"
+		},
+		"./structured": {
+			"types": "./dist/structured.d.ts",
+			"default": "./dist/structured.js"
+		},
+		"./tools": {
+			"types": "./dist/tools.d.ts",
+			"default": "./dist/tools.js"
+		},
+		"./package.json": "./package.json"
 	},
 	"files": [
 		"dist",
