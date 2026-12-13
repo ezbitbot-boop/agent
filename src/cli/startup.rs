@@ -141,19 +141,20 @@ async fn run_with_args(args: Args, profile_applied: bool) -> Result<()> {
     logging::init();
     startup_profile::mark("logging_init");
     crate::crash::install_panic_hook();
-    // Old log pruning now runs on a background thread inside logging::init(),
-    // so it no longer blocks startup. Memory-event logs have a separate,
-    // longer (14-day) retention, so prune them on their own background thread.
-    std::thread::Builder::new()
-        .name("horon-agent-memlog-cleanup".to_string())
-        .spawn(crate::memory_log::cleanup_old_memory_logs)
-        .ok();
-    // Prune stale per-session `.bak` recovery copies (never the transcripts
-    // themselves) so the sessions directory does not grow without bound.
-    std::thread::Builder::new()
-        .name("horon-agent-session-bak-prune".to_string())
-        .spawn(crate::session::prune_old_session_backups)
-        .ok();
+    // Old log pruning runs on a background thread inside logging::init(), so it
+    // no longer blocks startup. Memory-event log pruning and stale `.bak`
+    // recovery pruning only need to run for long-lived/interactive invocations;
+    // short-lived one-shot and utility subcommands skip those extra threads.
+    if should_spawn_background_maintenance(&args) {
+        std::thread::Builder::new()
+            .name("horon-agent-memlog-cleanup".to_string())
+            .spawn(crate::memory_log::cleanup_old_memory_logs)
+            .ok();
+        std::thread::Builder::new()
+            .name("horon-agent-session-bak-prune".to_string())
+            .spawn(crate::session::prune_old_session_backups)
+            .ok();
+    }
     // Record which binary actually launched. Stale copies earlier on PATH (or a
     // shortcut pinned to an old install) otherwise look identical to the
     // updated launcher in logs, and keep re-offering the same update (#1626).
@@ -403,6 +404,20 @@ fn source_update_check_status(result: anyhow::Result<Option<bool>>) -> crate::bu
         },
         Err(error) => UpdateStatus::Error(format!("Source update check failed: {error:#}")),
     }
+}
+
+fn should_spawn_background_maintenance(args: &Args) -> bool {
+    matches!(
+        args.command,
+        None | Some(
+            Command::Serve { .. }
+                | Command::Server { .. }
+                | Command::ApiBridge { .. }
+                | Command::Repl
+                | Command::Acp
+                | Command::Rpc { .. }
+        )
+    )
 }
 
 fn should_spawn_background_update_check(args: &Args) -> bool {

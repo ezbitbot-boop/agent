@@ -337,7 +337,32 @@ fn relative_to_working_dir(file_path: &Path, working_dir: &Path) -> Option<Strin
 }
 
 fn glob_matches(pattern: &str, relative: &str) -> bool {
-    glob::Pattern::new(pattern).is_ok_and(|compiled| compiled.matches(relative))
+    enum CachedGlob {
+        Valid(glob::Pattern),
+        Invalid,
+    }
+
+    const MAX_CACHED_GLOBS: usize = 256;
+    static COMPILED_GLOBS: std::sync::LazyLock<Mutex<HashMap<String, CachedGlob>>> =
+        std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));
+
+    let mut cache = match COMPILED_GLOBS.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => poisoned.into_inner(),
+    };
+    if let Some(compiled) = cache.get(pattern) {
+        return matches!(compiled, CachedGlob::Valid(pat) if pat.matches(relative));
+    }
+    let compiled = match glob::Pattern::new(pattern) {
+        Ok(pat) => CachedGlob::Valid(pat),
+        Err(_) => CachedGlob::Invalid,
+    };
+    let matched = matches!(&compiled, CachedGlob::Valid(pat) if pat.matches(relative));
+    if cache.len() >= MAX_CACHED_GLOBS {
+        cache.clear();
+    }
+    cache.insert(pattern.to_string(), compiled);
+    matched
 }
 
 fn block_header(path: &Path) -> String {

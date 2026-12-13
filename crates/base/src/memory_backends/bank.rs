@@ -64,12 +64,17 @@ pub fn sanitize_label(raw: &str) -> String {
 }
 
 pub fn short_sha256(input: &str, hex_len: usize) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+
     let digest = Sha256::digest(input.as_bytes());
-    let mut hex = String::with_capacity(digest.len() * 2);
-    for byte in digest {
-        hex.push_str(&format!("{byte:02x}"));
+    let target_len = hex_len.min(digest.len() * 2);
+    let byte_count = target_len.div_ceil(2);
+    let mut hex = String::with_capacity(byte_count * 2);
+    for &byte in &digest[..byte_count] {
+        hex.push(HEX[(byte >> 4) as usize] as char);
+        hex.push(HEX[(byte & 0x0f) as usize] as char);
     }
-    hex.truncate(hex_len.min(hex.len()));
+    hex.truncate(target_len);
     hex
 }
 

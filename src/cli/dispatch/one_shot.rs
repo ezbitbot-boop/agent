@@ -120,10 +120,15 @@ async fn run_inner(
             max_usd: max_cost,
         });
     }
-    let mut agent = if no_session {
-        Agent::for_memory_only_run(provider.clone(), registry)
+    let initial_working_dir = if args.resume.is_none() {
+        working_dir.as_deref().map(|dir| dir.to_string_lossy())
     } else {
-        Agent::for_one_shot_run(provider.clone(), registry)
+        None
+    };
+    let mut agent = if no_session {
+        Agent::for_memory_only_run_in(provider.clone(), registry, initial_working_dir.as_deref())
+    } else {
+        Agent::for_one_shot_run_in(provider.clone(), registry, initial_working_dir.as_deref())
     }
     .closing_after_run();
     let setup = (|| {
