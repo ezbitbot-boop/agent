@@ -37,6 +37,14 @@ pub struct SessionSource {
 }
 
 impl SessionSource {
+    /// Open the preserved snapshot and its optional journal through the store's validated reader.
+    ///
+    /// # Errors
+    /// Returns the storage validation error if the home cannot be resolved.
+    pub fn snapshot_source(&self, home: &std::path::Path) -> Result<legacy::LegacySource, StoreError> {
+        legacy::LegacySource::new(home, self.session_id.clone())
+    }
+
     /// Bytes covering the whole original history in this session's own layout.
     ///
     /// # Errors

@@ -792,6 +792,8 @@ where
             }
         }
         match crossterm::event::read() {
+            // Do not coalesce a resize with the next key: the old frame may have been readable.
+            Ok(crossterm::event::Event::Resize(_, _)) => app.input_blocked = true,
             Ok(crossterm::event::Event::Key(key)) => {
                 // Windows key releases must not submit another message.
                 if key.is_release() {
@@ -869,7 +871,8 @@ const MAX_INPUT_ROWS: u16 = 8;
 fn render(frame: &mut ratatui::Frame<'_>, app: &mut App) {
     const MIN_WIDTH: u16 = 20;
     const MIN_HEIGHT: u16 = 6;
-    if frame.area().width < MIN_WIDTH || frame.area().height < MIN_HEIGHT {
+    app.input_blocked = frame.area().width < MIN_WIDTH || frame.area().height < MIN_HEIGHT;
+    if app.input_blocked {
         frame.render_widget(Paragraph::new("terminal too small"), frame.area());
         return;
     }
@@ -879,28 +882,7 @@ fn render(frame: &mut ratatui::Frame<'_>, app: &mut App) {
     app.sync_suggestions();
     let theme: &Theme = &app.theme;
     let symbols = app.symbols;
-    // A prompt line can be wider than the pane (a long option label, a whole
-    // command), and a clipped line hides the choice it names. Wrapping here is
-    // what makes the pane taller for it instead of cutting it off.
-    let prompt_rows: Vec<Line<'static>> = app
-        .prompt_lines()
-        .into_iter()
-        .enumerate()
-        .flat_map(|(index, text)| {
-            // The first line is the prompt itself; a background sets it apart
-            // from the rest of the pane.
-            let style = if index == 0 {
-                Style::default()
-                    .fg(theme.prompt.prompt_border)
-                    .bg(theme.prompt.selected_bg)
-            } else {
-                Style::default().fg(theme.prompt.prompt_text)
-            };
-            crate::wrap::wrap_line(&Line::from(text), usize::from(frame.area().width))
-                .into_iter()
-                .map(move |row| row.style(style))
-        })
-        .collect();
+    let prompt_rows = dock::prompt_rows(app, frame.area().width);
     // The popup lists the same commands the hint names, with their
     // descriptions, so the hint is only the fallback for a popup `esc` closed.
     let popup = app.slash.is_open().then(|| app.slash.len());
@@ -934,6 +916,25 @@ fn render(frame: &mut ratatui::Frame<'_>, app: &mut App) {
         .saturating_add(queue_rows)
         .saturating_add(1);
     let fixed = base_reserved.saturating_add(MIN_TRANSCRIPT_ROWS);
+    // Never let layout constraints clip the action or its permission scope.
+    if let Some(prompts::Prompt::Approval(approval)) = &app.prompt
+        && fixed >= frame.area().height
+    {
+        // A pending event names only the tool. Without a matching argument line,
+        // hiding the transcript would hide the command the user is approving.
+        if prompt_rows.len() > usize::from(frame.area().height)
+            || app
+                .transcript
+                .argument_summary_for_request(&approval.request_id)
+                .is_none()
+        {
+            app.input_blocked = true;
+            frame.render_widget(Paragraph::new("Approval paused.\nEnlarge terminal."), frame.area());
+        } else {
+            frame.render_widget(Paragraph::new(prompt_rows), frame.area());
+        }
+        return;
+    }
     let popup_rows = match popup {
         Some(len) => (u16::try_from(len.min(crate::help::POPUP_ROWS)).unwrap_or(1))
             .min(frame.area().height.saturating_sub(fixed)),

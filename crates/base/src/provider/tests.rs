@@ -953,10 +953,12 @@ default_model = "effort-high"
 [[providers.effort.models]]
 id = "effort-high"
 reasoning_effort = "high"
+context_window = 128000
 
 [[providers.effort.models]]
 id = "effort-low"
 reasoning_effort = "low"
+context_window = 8192
 
 [[providers.effort.models]]
 id = "effort-none"
@@ -968,6 +970,7 @@ id = "effort-none"
         let runtime = provider
             .execution_provider()
             .expect("the effort profile must install its runtime");
+        assert_eq!(runtime.context_window(), 128_000);
         assert_eq!(
             runtime.reasoning_effort().as_deref(),
             Some("high"),
@@ -999,6 +1002,7 @@ id = "effort-none"
         runtime
             .set_model("effort-low")
             .expect("the profile declares its other model");
+        assert_eq!(runtime.fork().context_window(), 8_192);
         assert_eq!(
             runtime.reasoning_effort().as_deref(),
             Some("low"),

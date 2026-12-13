@@ -9,6 +9,19 @@ use super::{OpenAiCompatibleProvider, WireProtocol, transport::apply_auth};
 
 const MAX_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
 
+impl OpenAiCompatibleProvider {
+    /// The models this profile offers: the configured ones in their order,
+    /// then every model the last refresh found that the configuration does
+    /// not already name.
+    pub(super) fn listed_models(&self) -> Vec<String> {
+        let discovered = self.discovered.read().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut listed = Vec::with_capacity(self.models.len() + discovered.len());
+        listed.extend(self.models.iter().cloned());
+        listed.extend(discovered.iter().cloned());
+        listed
+    }
+}
+
 #[derive(Deserialize)]
 struct ModelList {
     data: Vec<ModelId>,

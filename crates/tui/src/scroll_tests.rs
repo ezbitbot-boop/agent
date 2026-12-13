@@ -641,6 +641,79 @@ fn a_five_thousand_row_transcript_scrolls() {
 }
 
 #[test]
+fn unreadable_approval_waits_for_a_visible_choice() {
+    let mut app = app();
+    app.prompt = Some(Prompt::approval(
+        "r1".into(),
+        "bash: echo retry > tui-smoke.txt && echo tui-smoke-done".into(),
+    ));
+    let screen = draw_at(&mut app, 20, 6);
+    assert!(screen.contains("Enlarge terminal"), "{screen}");
+    for ch in ['y', 'a'] {
+        assert_eq!(app.on_key(key(KeyCode::Char(ch))), None);
+    }
+    let screen = draw_at(&mut app, 100, 28);
+    assert!(
+        screen.contains("tui-smoke.txt") && screen.contains("[esc] deny"),
+        "{screen}"
+    );
+    assert!(matches!(
+        app.on_key(key(KeyCode::Char('y'))),
+        Some(Action::Approval {
+            approved: true,
+            always: false,
+            ..
+        })
+    ));
+}
+
+#[test]
+fn approval_choices_alone_do_not_authorize_a_hidden_command() {
+    let mut app = app();
+    app.transcript.tool_start("call", "bash");
+    app.transcript
+        .tool_input("call", r#"{"command":"echo retry > tui-smoke.txt"}"#);
+    app.prompt = Some(Prompt::approval("r1".into(), "bash".into()));
+    let screen = draw_at(&mut app, 20, 6);
+    assert!(screen.contains("Enlarge terminal"), "{screen}");
+    assert_eq!(app.on_key(key(KeyCode::Char('y'))), None);
+    let screen = draw_at(&mut app, 40, 10);
+    assert!(
+        screen.contains("tui-smoke.txt") && screen.contains("[y] allow"),
+        "{screen}"
+    );
+}
+
+#[test]
+fn too_small_to_read_keeps_only_the_visible_draft() {
+    let mut app = app();
+    app.on_paste("visible");
+    let screen = draw_at(&mut app, 19, 5);
+    assert!(screen.contains("terminal too small"));
+    app.on_paste("hidden");
+    app.on_key(key(KeyCode::Char('x')));
+    assert_eq!(app.on_key(key(KeyCode::Enter)), None);
+    draw_at(&mut app, 88, 22);
+    assert_eq!(app.on_key(key(KeyCode::Enter)), Some(Action::Send("visible".into())));
+}
+
+#[test]
+fn clear_removes_the_scrollbar_after_returning_to_the_end() {
+    let mut app = app_with_lines(60);
+    app.on_key(control(KeyCode::Home));
+    assert!(draw_at(&mut app, 40, 12).contains('┃'));
+    app.on_key(control(KeyCode::End));
+    draw_at(&mut app, 40, 12);
+    app.on_paste("/clear");
+    app.on_key(key(KeyCode::Enter));
+    let screen = draw_at(&mut app, 40, 12);
+    assert!(
+        screen.contains("Send a message to start") && !screen.contains('┃'),
+        "{screen}"
+    );
+}
+
+#[test]
 fn clear_while_held_returns_to_an_empty_pane() {
     let mut app = app_with_lines(60);
     draw_at(&mut app, 40, 12);

@@ -84,7 +84,7 @@ To reconnect an older Hindsight store, keep the original `api_url`, base bank an
 | Command | Action |
 | --- | --- |
 | `/memory` or `/memory view` | Show the memory payload currently injected into the session |
-| `/memory status` / `on` / `off` / `toggle` | Inspect or toggle session memory |
+| `/memory status` / `on` / `off` / `toggle` | Check the active backend and the session permission separately, or toggle session memory |
 | `/memory backend [global] <kind>` | Switch session backend (`global` also saves `[memory] backend` to `config.toml`) |
 | `/memory stats` | Show backend counts, tier stats, or outbox status |
 | `/memory diagnose` | Check backend storage, configuration, and reachability |

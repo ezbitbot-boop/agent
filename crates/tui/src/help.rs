@@ -64,7 +64,7 @@ Gallery keys:
   q, Esc, Ctrl-C    leave
 
 Keys:
-  Enter          send the typed message
+  Enter, Alt+S   send the typed message (Enter sends off: use Alt+S)
   Alt-Enter      start a new line (Ctrl-J does the same; most terminals
                  send Shift-Enter as a plain Enter, which sends)
   Tab            complete the slash command, or fill a @path from the workspace
@@ -418,7 +418,7 @@ pub(crate) fn harness_description(name: &str) -> &'static str {
         "fast" => "switch the provider's fast (priority) service tier",
         "goal" => "attach a goal with /goal <token-budget> <objective>",
         "info" => "show the session, provider and usage details",
-        "initiatives" => "list the open initiatives",
+        "initiatives" => "retired; use the goal tool to track work",
         "judge" => "spawn a judge that checks the work against the request",
         "logout" => "drop the stored provider credentials",
         "memory" => "show the memory status; `memory extract` schedules an extraction",

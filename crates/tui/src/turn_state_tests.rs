@@ -190,6 +190,33 @@ fn a_cancelled_turn_ends_as_a_notice_and_returns_to_idle() {
 }
 
 #[test]
+fn a_failed_request_shows_each_distinct_reason_once() {
+    let mut app = app();
+    app.pending_turn = true;
+    app.apply_event(&failed_error("HTTP 400"));
+    app.apply_event(&stopped("s1", TurnStopReason::Failure, "HTTP 400"));
+    assert_eq!(warnings(&app), 1);
+    app.apply_event(&done("s1"));
+    app.pending_turn = true;
+    app.apply_event(&failed_error("HTTP 400"));
+    app.apply_event(&stopped("s1", TurnStopReason::Failure, "retries exhausted"));
+    assert_eq!(warnings(&app), 3);
+}
+
+#[test]
+fn a_stop_followed_by_the_provider_error_does_not_repeat_it_after_the_footer() {
+    let mut app = app();
+    type_text(&mut app, "request");
+    app.on_key(enter());
+    app.apply_event(&stopped("s1", TurnStopReason::Failure, "HTTP 400"));
+    app.apply_event(&failed_error("HTTP 400"));
+    app.apply_event(&done("s1"));
+    assert_eq!(warnings(&app), 1);
+    app.apply_event(&failed_error("HTTP 400"));
+    assert_eq!(warnings(&app), 2);
+}
+
+#[test]
 fn a_failed_turn_still_ends_as_a_warning() {
     let mut app = app();
     app.pending_turn = true;

@@ -123,7 +123,7 @@ pub fn render_markdown(r: &ProductivityReport) -> String {
     }
 
     o.push_str(&format!(
-        "_Generated {} · scanned {} sessions in {:.1}s ({} cached). 🖼️ Dashboard image copied to your clipboard._\n",
+        "_Generated {} · scanned {} sessions in {:.1}s ({} cached)._\n",
         r.generated_at,
         human(r.scanned_files),
         r.scan_secs,

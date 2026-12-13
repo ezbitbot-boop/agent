@@ -147,6 +147,19 @@ fn last_line(app: &App) -> String {
 }
 
 #[test]
+fn diff_patch_headers_show_readable_unicode_paths() {
+    let mut fixture = fixture();
+    write(fixture.path(), "한글.txt", "one\n");
+    git(fixture.path(), &["add", "--", "한글.txt"]);
+    write(fixture.path(), "한글.txt", "two\n");
+    for command in ["/diff staged", "/diff unstaged"] {
+        type_line(&mut fixture.app, command);
+        let text = last_line(&fixture.app);
+        assert!(text.contains("+++ b/한글.txt"), "{text}");
+    }
+}
+
+#[test]
 fn diff_shows_the_staged_and_the_unstaged_changes_apart() {
     let mut fixture = fixture();
     write(fixture.path(), "a.txt", "one\ntwo\n");

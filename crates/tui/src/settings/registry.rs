@@ -331,7 +331,7 @@ pub const REGISTRY: &[SettingSpec] = &[
             tab: "Editor",
             group: "Keys",
             label: "Enter sends",
-            description: "Send the typed message with Enter; off makes Enter insert a newline.",
+            description: "Off makes Enter insert a newline. Use Alt+S to send with the default keys.",
         },
     },
     SettingSpec {

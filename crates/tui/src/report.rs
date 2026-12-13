@@ -341,6 +341,9 @@ fn sensitive(key: &str) -> bool {
 
 /// A key as words: `openai_compatible_credentials` reads as three of them.
 fn label_of(key: &str) -> String {
+    if key == "memory_enabled" {
+        return "session allows memory".to_string();
+    }
     key.replace('_', " ")
 }
 

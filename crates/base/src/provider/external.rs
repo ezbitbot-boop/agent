@@ -311,7 +311,7 @@ fn build_named_runtime(
         ));
     }
 
-    build_direct_runtime(DirectOpenAiCompatibleSpec {
+    let runtime = build_direct_runtime(DirectOpenAiCompatibleSpec {
         base_url,
         auth,
         wire,
@@ -343,7 +343,17 @@ fn build_named_runtime(
             .stream_idle_timeout_secs
             .map(|seconds| Duration::from_secs(seconds.get().into())),
         request_slots: request_slots(profile_name, profile.max_in_flight_requests),
-    })
+    })?;
+    Ok(runtime.with_model_context_windows(
+        profile
+            .models
+            .iter()
+            .filter_map(|model| {
+                let limit = model.context_window.filter(|limit| *limit > 0)?;
+                Some((model.id.trim().to_owned(), limit))
+            })
+            .collect(),
+    ))
 }
 
 /// The wire a supported `NamedProviderType` speaks, or `None` for a type this

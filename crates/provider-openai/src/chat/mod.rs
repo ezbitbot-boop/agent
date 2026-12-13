@@ -155,6 +155,7 @@ pub struct OpenAiCompatibleProvider {
     /// model that appears here sets `reasoning_effort` to the declared level,
     /// before the first request, unless a later explicit call overrides it.
     model_reasoning_efforts: BTreeMap<String, String>,
+    model_context_windows: BTreeMap<String, usize>,
     /// Which request and response shape this profile speaks.
     wire: WireProtocol,
     stream_first_event_timeout: Option<Duration>,
@@ -214,6 +215,7 @@ impl OpenAiCompatibleProvider {
             reasoning_effort: Mutex::new(None),
             service_tier: Mutex::new(None),
             model_reasoning_efforts: BTreeMap::new(),
+            model_context_windows: BTreeMap::new(),
             wire: WireProtocol::default(),
             stream_first_event_timeout: None,
             stream_idle_timeout: None,
@@ -319,6 +321,12 @@ impl OpenAiCompatibleProvider {
         self
     }
 
+    /// Context limits are scoped to the profile, even for identical model IDs.
+    pub fn with_model_context_windows(mut self, windows: BTreeMap<String, usize>) -> Self {
+        self.model_context_windows = windows;
+        self
+    }
+
     /// Reasoning effort each model declares in its profile entry.
     ///
     /// The map is applied by model, so the level of the model active now (the
@@ -370,17 +378,6 @@ impl OpenAiCompatibleProvider {
     /// Fetch model IDs on explicit request using this profile's HTTP authentication.
     pub async fn fetch_models(&self) -> Result<Vec<String>> {
         model_list::fetch(self).await
-    }
-
-    /// The models this profile offers: the configured ones in their order,
-    /// then every model the last refresh found that the configuration does
-    /// not already name.
-    fn listed_models(&self) -> Vec<String> {
-        let discovered = self.discovered.read().unwrap_or_else(|poisoned| poisoned.into_inner());
-        let mut listed = Vec::with_capacity(self.models.len() + discovered.len());
-        listed.extend(self.models.iter().cloned());
-        listed.extend(discovered.iter().cloned());
-        listed
     }
 
     /// The configured base URL, without the request path.
@@ -935,6 +932,15 @@ impl Provider for OpenAiCompatibleProvider {
             .clone()
     }
 
+    fn context_window(&self) -> usize {
+        let model = self.model.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        self.model_context_windows
+            .get(model.as_str())
+            .copied()
+            .or_else(|| horon_agent_provider_core::context_limit_for_model_with_provider(&model, Some(self.name())))
+            .unwrap_or(horon_agent_provider_core::DEFAULT_CONTEXT_LIMIT)
+    }
+
     fn set_model(&self, model: &str) -> Result<()> {
         self.restore_model(model)
     }
@@ -1111,6 +1117,7 @@ impl OpenAiCompatibleProvider {
             reasoning_effort: Mutex::new(self.reasoning_effort()),
             service_tier: Mutex::new(self.service_tier_override()),
             model_reasoning_efforts: self.model_reasoning_efforts.clone(),
+            model_context_windows: self.model_context_windows.clone(),
             wire: self.wire,
             stream_first_event_timeout: self.stream_first_event_timeout,
             stream_idle_timeout: self.stream_idle_timeout,

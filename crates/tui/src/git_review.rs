@@ -642,7 +642,7 @@ impl Repo {
                 truncated: false,
             });
         }
-        let mut patch_args = vec!["diff"];
+        let mut patch_args = vec!["-c", "core.quotePath=false", "diff"];
         let mut summary_args = vec!["diff"];
         if cached {
             patch_args.push("--cached");

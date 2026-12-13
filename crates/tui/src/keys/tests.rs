@@ -202,6 +202,24 @@ fn keys_defaults_drive_the_app_and_the_prompt() {
 }
 
 #[test]
+fn enter_as_newline_leaves_other_submit_keys_available() {
+    let (_directory, loader) = loader_with("\"app.submit\" = [\"enter\", \"f7\"]\n");
+    for (bindings, send) in [
+        (Bindings::default(), modified(KeyCode::Char('s'), KeyModifiers::ALT)),
+        (loader.bindings().clone(), key(KeyCode::F(7))),
+    ] {
+        let mut app = app();
+        app.bindings = bindings;
+        app.settings
+            .apply_overrides(&[("editor.submit_on_enter", crate::settings::SettingValue::Bool(false))]);
+        app.on_paste("first");
+        assert_eq!(app.on_key(key(KeyCode::Enter)), None);
+        app.on_paste("second");
+        assert_eq!(app.on_key(send), Some(Action::Send("first\nsecond".into())));
+    }
+}
+
+#[test]
 fn keys_file_rebinds_submit_to_ctrl_j() {
     let (_directory, loader) = loader_with("\"app.submit\" = [\"ctrl+j\"]\n");
     assert!(loader.warnings().is_empty(), "{:?}", loader.warnings());

@@ -45,7 +45,7 @@ A `base_url` that already ends with the wire path is used as is. `open-router` i
 | `auth` | `bearer`, `header` (with `auth_header`), or `none`; omitted means the type default |
 | `requires_api_key` | `false` for a keyless local endpoint |
 | `default_model` | Model used when none is chosen |
-| `[[providers.<name>.models]]` | `id` plus optional `context_window`, `input` (`["text","image"]`), `reasoning`, `reasoning_effort` |
+| `[[providers.<name>.models]]` | `id` plus optional `context_window` (a positive profile-specific limit that takes precedence over model defaults), `input` (`["text","image"]`), `reasoning`, `reasoning_effort` |
 | `headers`, `extra_body` | Extra HTTP headers / JSON merged into every request body |
 | `session_header` | Header that carries the session id, for gateways that keep one upstream conversation per session |
 | `prompt_cache_key` | `true` always, `false` never, empty only for api.openai.com and openrouter.ai |

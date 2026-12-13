@@ -19,6 +19,9 @@ impl App {
     /// decides what each key means; a printable character that no action claims
     /// is inserted, so a text field cannot lose a letter to a binding.
     pub fn on_key(&mut self, key: KeyEvent) -> Option<Action> {
+        if self.input_blocked {
+            return None;
+        }
         // A key means the user is at the client: a mark a finished or failed
         // turn left on the terminal tab has been seen, so it goes before this
         // key changes the state the next report carries.
@@ -281,11 +284,10 @@ impl App {
         }
         match bound {
             Some(keys::ids::APP_SUBMIT) => {
-                // `editor.submit_on_enter = false` disconnects the send key, so
-                // the key that no longer sends builds the draft instead: that is
-                // how a multi-line message is typed without a paste.
-                let submits = self.settings.boolean("editor.submit_on_enter").unwrap_or(true);
-                if !submits {
+                if key.code == KeyCode::Enter
+                    && key.modifiers.is_empty()
+                    && !self.settings.boolean("editor.submit_on_enter").unwrap_or(true)
+                {
                     self.input.newline();
                     return None;
                 }
@@ -496,7 +498,8 @@ impl App {
     /// keystrokes would be. Otherwise the whole text lands in the draft as one
     /// edit, with its line breaks kept.
     pub fn on_paste(&mut self, text: &str) {
-        if self.prompt.is_some()
+        if self.input_blocked
+            || self.prompt.is_some()
             || self.overlay.is_some()
             || self.picker.is_some()
             || self.side.is_some()
@@ -621,6 +624,9 @@ impl App {
     /// the cell it covered on the last frame; a click elsewhere on screen has
     /// nothing to mean.
     pub fn on_mouse(&mut self, mouse: MouseEvent) {
+        if self.input_blocked {
+            return;
+        }
         if self.mouse_scroll
             && let Some(info) = self.info.as_mut()
         {

@@ -584,7 +584,12 @@ where
     if changed || app.drag_autoscroll() {
         frames.request();
     }
-    if frames.pending && frames.last_draw.elapsed() < CATCH_UP && input_queued() {
+    if frames.pending
+        && app.prompt.is_none()
+        && !app.input_blocked
+        && frames.last_draw.elapsed() < CATCH_UP
+        && input_queued()
+    {
         return Ok(());
     }
     let Some(frame) = frames.due(app.animating(), Instant::now()) else {
