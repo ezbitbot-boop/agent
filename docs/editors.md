@@ -31,6 +31,7 @@ Permission answers: `allow-once`, `allow-always` (this tool, this session), `rej
 - Tool profile `acp` (`[acp] tool_profile`): every allowed tool is sent eagerly, no `toolbox` list.
 - `[acp] profile = standard` controls the extra surfaces; `extended` and `full` add more.
 - The editor's open buffers are read instead of the disk copy when the editor serves the file; foreground non-PTY `bash` calls can run in the editor's terminal.
+- An editor may acknowledge `fs/write_text_file` with `{}` or with `null` as CodeCompanion does. A write error still fails the tool. A file read must return an object with the content.
 - The editor may pass its own MCP servers per session.
 
 ## Limits
