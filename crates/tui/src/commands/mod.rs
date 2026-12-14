@@ -45,6 +45,7 @@ use std::time::{Duration, Instant, SystemTime};
 use horon_agent_sdk::RuntimeCommand;
 
 mod parse;
+mod skill_addresses;
 
 pub(crate) mod shell;
 pub(crate) mod update;
