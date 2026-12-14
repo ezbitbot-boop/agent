@@ -47,6 +47,7 @@ pub mod prompts;
 pub mod recording;
 pub mod report;
 mod resources;
+mod resume_hint;
 pub mod scroll;
 pub mod sdk_bridge;
 mod selection;
@@ -320,7 +321,16 @@ where
                 show_failure(&format!("could not apply launch timezone: {error}"));
                 return 1;
             }
-            run_interactive(runtime, &mut reloader, &mut keys, launch_dir, args.hide_thinking)
+            run_interactive(
+                runtime,
+                &mut reloader,
+                &mut keys,
+                launch_dir,
+                Launch {
+                    hide_thinking: args.hide_thinking,
+                    pick_session: args.resume,
+                },
+            )
         }
         Err(message) => {
             // A failed connection is an ordinary state, not a crash: draw the
@@ -332,6 +342,14 @@ where
     }
 }
 
+/// What a launch flag asks the first screen to do.
+struct Launch {
+    /// `--hide-thinking`: start with the model's reasoning hidden.
+    hide_thinking: bool,
+    /// `--resume`: open the list of this directory's stored sessions.
+    pick_session: bool,
+}
+
 /// Drive the real terminal until the user leaves.
 ///
 /// `launch_dir` is the directory the session was asked for, used only when the
@@ -341,7 +359,7 @@ fn run_interactive(
     reloader: &mut settings::Reloader,
     keys: &mut keys::Loader,
     launch_dir: Option<std::path::PathBuf>,
-    hide_thinking: bool,
+    launch: Launch,
 ) -> i32 {
     let mut themes = ThemeLoader::new();
     let workspace = runtime.workspace.clone();
@@ -372,7 +390,7 @@ fn run_interactive(
     // The flag is a session choice, applied after the settings because it
     // outranks them: `apply_settings` hands the transcript the setting, and
     // this then overrides what that setting resolved to.
-    if hide_thinking {
+    if launch.hide_thinking {
         app.transcript.set_show_reasoning(false);
         // The notice names the key in force, not the shipped default: a
         // rebound `app.toggle_thinking` has to be the key it tells the user to
@@ -403,6 +421,15 @@ fn run_interactive(
     }
     app.workspace_is_local = local;
     app.reload_commands();
+    // `--resume` (bare `horon --resume` on a terminal) opens the list `/resume`
+    // shows, for the directory the client works in. The session the connect
+    // created stays unstored until it holds a message, so picking another one
+    // leaves nothing behind.
+    if launch.pick_session
+        && let Some(action) = app.change_session("resume", "Resume session", "")
+    {
+        loop_io::dispatch(&mut app, &runtime.commands, action);
+    }
     // `try_init` installs the restoring panic hook itself, so a panic inside
     // the alternate screen still leaves the terminal usable.
     let mut terminal = match ratatui::try_init() {
@@ -479,6 +506,15 @@ fn run_interactive(
     }
     if let Some(error) = signals_error {
         eprintln!("horon-tui: terminal signals: {error}");
+    }
+    // Back on the shell's own screen: leave the command that reopens this
+    // session, as the last thing the client prints.
+    if let Some(hint) = app.resume_lines(
+        std::io::IsTerminal::is_terminal(&std::io::stdout())
+            && resume_hint::color_allowed(std::env::var_os("NO_COLOR").as_deref()),
+    ) {
+        print!("{hint}");
+        _ = std::io::Write::flush(&mut std::io::stdout());
     }
     code
 }
