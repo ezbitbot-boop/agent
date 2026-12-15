@@ -257,6 +257,7 @@ fn overlays_rows_are_generated_from_the_registry() {
     }
     let mut expected: Vec<&'static str> = crate::settings::registry::ids()
         .chain(crate::settings::registry::DAEMON_EDITABLE.iter().map(|spec| spec.id))
+        .chain(crate::settings::registry::BACKEND_CONTROLS.iter().map(|spec| spec.id))
         .collect();
     listed.sort_unstable();
     expected.sort_unstable();
@@ -958,7 +959,10 @@ fn overlays_search_writes_no_settings_and_enter_changes_no_value() {
     press(&mut app, KeyCode::Enter);
     assert_eq!(app.take_setting_change(), None, "keeping a filter reported a change");
     assert!(app.overlay.is_some());
-    assert_eq!(listed(&app), vec!["statusline.context_window"]);
+    assert_eq!(
+        listed(&app),
+        vec!["statusline.context_window", "mnemopi.recall_context_turns"]
+    );
     assert!(!fixture.global().exists(), "searching wrote a settings file");
 }
 
@@ -1049,3 +1053,5 @@ fn the_daemon_tab_keeps_its_read_only_screen_after_a_search_is_cleared() {
     let action = app.on_key(key(KeyCode::Char('r')));
     assert_eq!(action, Some(crate::app::Action::DaemonSettings));
 }
+
+mod settings_memory;
