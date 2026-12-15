@@ -59,7 +59,7 @@ mod side_tests;
 mod skills_tests;
 
 pub use jobs::BackgroundJobRow;
-pub use messages::{Command, Incoming};
+pub use messages::{Command, Incoming, WithdrawPurpose};
 pub use package_commands::PackageOutcome;
 pub use swarm::SwarmRow;
 
@@ -331,6 +331,7 @@ fn run_worker(
     if !report_usage(&events, &client, &session_id) {
         return;
     }
+    let mut held = steer::Held::default();
     loop {
         // The connection flag is read by the pump so a dead transport is
         // reported even while the client sits idle with nothing to send.
@@ -374,6 +375,9 @@ fn run_worker(
                 return;
             }
         }
+        if !held.release(&events, step) {
+            return;
+        }
         match step {
             Step::UiGone => return,
             // A manual reload closes the socket for the handoff.
@@ -384,7 +388,8 @@ fn run_worker(
                     return;
                 }
             }
-            flowing => match take_command(&commands, flowing == Step::Flowing) {
+            // A steer and a withdraw are answered apart and held (`steer::Held`).
+            flowing => match held.serve(&client, &session_id, take_command(&commands, flowing == Step::Flowing)) {
                 CommandPoll::Command(command) => {
                     // The text is captured before the command is moved, so a
                     // failure can hand it back to the client.
@@ -836,10 +841,6 @@ fn serve(client: &HoronAgentClient, session_id: &str, command: Command) -> Resul
         // request: the harness stores the level and answers with the state it
         // now reports.
         Command::Effort(level) => runtime::set(client, session_id, &level),
-        // A steer answers with the text it carried rather than a line: the
-        // client matches that against the messages it is holding, so one
-        // refusal restores exactly the messages it was about.
-        Command::Steer(text, images) => Ok(Some(steer::send(client, session_id, &text, images))),
         // The edit belongs to the session whose list the user saw. A command
         // that outlived an attach is not applied to the session the worker
         // moved to; nothing is guessed about the list the new session holds.
@@ -946,7 +947,8 @@ fn apply(client: &HoronAgentClient, session_id: &str, command: Command) -> Resul
         | Command::CancelBackgroundTerminal(_)
         | Command::DaemonSettings
         | Command::Retry
-        | Command::Steer(..)
+        | Command::Steer { .. }
+        | Command::Withdraw { .. }
         | Command::SetTodoStatus { .. }
         | Command::Runtime { .. }
         | Command::PackageCommand { .. }
