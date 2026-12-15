@@ -1187,3 +1187,6 @@ fn originals(root: &Path) -> BTreeMap<String, String> {
         })
         .collect()
 }
+
+#[path = "session_commands/bundle_import.rs"]
+mod bundle_import;
