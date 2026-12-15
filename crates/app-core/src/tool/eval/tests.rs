@@ -712,3 +712,57 @@ fn find_python_sync_refuses_excluded_dir_and_symlink_into_it() {
         outside_py
     );
 }
+
+#[test]
+fn eval_fresh_preserves_retained_pid_and_state() {
+    isolated(async |home| {
+        home.config("profile = 'full'\neval = true");
+        let registry = Registry::new(Arc::new(OfflineProvider)).await;
+        let session = TestSession::new("eval-fresh", &home.cwd);
+        let original = session
+            .approved(
+                &registry,
+                json!({
+                    "code": "import os\nretained = 17\nprint(os.getpid())"
+                }),
+            )
+            .await;
+        for _ in 0..2 {
+            let fresh = session
+                .approved(
+                    &registry,
+                    json!({
+                        "code": "import os\nprint('retained' in globals())\nprint(os.getpid())\nretained = 42",
+                        "fresh": true
+                    }),
+                )
+                .await;
+            let (found, pid) = fresh.output.split_once('\n').expect("disposable process output");
+            assert_eq!(found, "False");
+            assert_ne!(pid.trim(), original.output.trim());
+        }
+        let after = session
+            .approved(&registry, json!({"code": "print(os.getpid())\nprint(retained)"}))
+            .await;
+        assert_eq!(after.output, format!("{}17\n", original.output));
+    });
+}
+
+#[test]
+fn eval_fresh_still_requires_approval_when_configured() {
+    isolated(async |home| {
+        home.config("profile = 'full'\napproval_mode = 'all'");
+        let registry = Registry::new(Arc::new(OfflineProvider)).await;
+        let session = TestSession::new("eval-fresh-denial", &home.cwd);
+        let input = json!({"code": "from pathlib import Path\nPath('fresh-denied').write_text('ran')", "fresh": true});
+        let request = session.request(&registry, input.clone()).await;
+        assert!(!home.cwd.join("fresh-denied").exists());
+        crate::safety::record_permission_via_file(&request, false, "api_client", None).expect("deny disposable cell");
+        let denied = registry
+            .execute(NAME, input, session.context("retry"))
+            .await
+            .expect_err("denied disposable cell must not run");
+        assert!(denied.to_string().contains("answered no"), "{denied:#}");
+        assert!(!home.cwd.join("fresh-denied").exists());
+    });
+}
