@@ -28,6 +28,33 @@ pub(super) fn tool_failure_verdict(error: &anyhow::Error) -> crate::tool::ToolVe
     }
 }
 
+/// A one-shot process has no attached approval sink. Carry its queued request
+/// through the turn instead, without making a decision or re-running the tool.
+pub(super) fn send_queued_approval(
+    event_tx: &tokio::sync::mpsc::UnboundedSender<ServerEvent>,
+    session_id: &str,
+    tool_name: &str,
+    error: &anyhow::Error,
+) {
+    if let Some(approval) = error.downcast_ref::<crate::tool::QueuedToolApproval>()
+        && !crate::server::session_has_attached_client(session_id)
+    {
+        let event = ServerEvent::ApprovalPending {
+            request_id: approval.request_id.clone(),
+            action: tool_name.to_string(),
+            expires_at: None,
+        };
+        send_cli_report(event_tx, event);
+    }
+}
+
+// A closed receiver means the one-shot consumer has already ended.
+fn send_cli_report(event_tx: &tokio::sync::mpsc::UnboundedSender<ServerEvent>, event: ServerEvent) {
+    if event_tx.send(event).is_err() {
+        crate::logging::debug("turn receiver closed before a tool report could be delivered");
+    }
+}
+
 /// How long a reload hands a bash call to finish on its own before the tool
 /// task is aborted. Bash may have already produced output the user needs, so a
 /// reload that lands in its last moment should still keep the result.
@@ -186,7 +213,13 @@ pub(super) fn send_tool_diff(session_id: &str, call_id: &str, output: &crate::to
 /// Send how a shell call exited, immediately before its `ToolDone`, to an ACP
 /// connection that negotiated v2 (its terminal view). A call handed to a
 /// background task reports `backgrounded` without an exit.
-pub(super) fn send_tool_exit(session_id: &str, call_id: &str, tool_name: &str, output: &crate::tool::ToolOutput) {
+pub(super) fn send_tool_exit(
+    event_tx: &tokio::sync::mpsc::UnboundedSender<ServerEvent>,
+    session_id: &str,
+    call_id: &str,
+    tool_name: &str,
+    output: &crate::tool::ToolOutput,
+) {
     if tool_name != "bash" {
         return;
     }
@@ -213,7 +246,11 @@ pub(super) fn send_tool_exit(session_id: &str, call_id: &str, tool_name: &str, o
     } else {
         return;
     };
-    crate::tool::acp_session::send_v2(session_id, event);
+    // The ACP v2 subscriber already receives this through its own channel.
+    // Other consumers, including a one-shot NDJSON run, use the turn channel.
+    if !crate::tool::acp_session::send_v2(session_id, event.clone()) {
+        send_cli_report(event_tx, event);
+    }
 }
 
 /// The exit code a shell reported, when it fits the wire field.

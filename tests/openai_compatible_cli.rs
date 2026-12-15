@@ -858,9 +858,15 @@ async fn max_time_disconnects_stalled_provider_and_reports_the_deadline() {
             assert_eq!(socket.read(&mut [0]).await.unwrap(), 0, "model connection stayed open");
         });
         let mut args = vec!["run", "check the deadline", "--no-update", "--max-time", "2"];
+        let began = tokio::time::Instant::now();
         args.extend(output_mode);
         let result = home.run(&args).await;
         assert_eq!(result.status.code(), Some(124), "{}", text(&result.stderr));
+        assert!(
+            began.elapsed() < Duration::from_millis(2850),
+            "{output_mode:?} waited for the provider grace: {:?}",
+            began.elapsed()
+        );
         tokio::time::timeout(Duration::from_secs(2), provider)
             .await
             .expect("the model sees the cancelled connection")
@@ -972,7 +978,16 @@ async fn wait_async_reports_background_status_and_respects_run_deadline() {
     assert_eq!(result.status.code(), Some(124), "{}", text(&result.stderr));
     let error: Value = serde_json::from_slice(&result.stdout).unwrap();
     assert_eq!(error["code"], "deadline_exceeded");
+    let jobs = error["background_jobs"].as_array().expect("structured job statuses");
+    assert_eq!(jobs.len(), 1, "{error}");
+    assert_eq!(jobs[0]["status"], "running");
+    assert_eq!(jobs[0]["exit_code"], Value::Null);
+    let task_id = jobs[0]["task_id"].as_str().expect("job id");
     let stderr = text(&result.stderr);
+    assert!(
+        stderr.contains(&format!("background job {task_id}: Running")),
+        "{stderr}"
+    );
     assert!(
         stderr
             .lines()
@@ -1028,3 +1043,6 @@ async fn unconfigured_provider_explains_setup() {
 // Session-less runs, provider diagnose, read-only preview and diagnostics cases.
 #[path = "openai_compatible_cli/offline_runs.rs"]
 mod offline_runs;
+
+#[path = "openai_compatible_cli/recovery_reporting.rs"]
+mod recovery_reporting;
