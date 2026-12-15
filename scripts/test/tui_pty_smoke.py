@@ -665,6 +665,7 @@ def horon_env(root: str, home: str) -> dict:
             "HORON_AGENT_SOCKET": os.path.join(root, "run", "horon-agent.sock"),
             "HORON_AGENT_API_SOCKET": os.path.join(root, "run", "horon-agent-api.sock"),
             "HORON_AGENT_NO_AUTO_UPDATE": "1",
+            "HORON_AGENT_LANGUAGE": "en",
             "HORON_AGENT_RUN_MCP": "0",
             "HORON_AGENT_RUN_AUTO_POKE": "0",
             "NO_COLOR": "1",
@@ -1893,7 +1894,7 @@ def _happy_path(launch: Launch, case_root: str, base_url: str) -> str:
         terminal.read_until(archive_label, STEP_TIMEOUT, "archived session loaded", since=archived_start)
         restore_start = len(terminal.transcript)
         terminal.send("\r")
-        terminal.read_until("to the recent list", STEP_TIMEOUT, "daemon confirmed restoration", since=restore_start)
+        terminal.read_until("session restored", STEP_TIMEOUT, "daemon confirmed restoration", since=restore_start)
         with open(archive_path, encoding="utf-8") as handle:
             if archived_id in json.load(handle)["sessions"]:
                 raise Failure(f"restored session {archived_id} remained archived")
@@ -1903,10 +1904,18 @@ def _happy_path(launch: Launch, case_root: str, base_url: str) -> str:
         terminal.send("\x1b")
         time.sleep(0.15)
 
+        quit_start = len(terminal.transcript)
         terminal.send("/quit\r")
         code = terminal.wait(STEP_TIMEOUT)
         if code != 0:
             raise Failure(f"happy path exited {code}\n--- transcript ---\n{terminal.transcript}")
+        # Back on the shell, the client leaves the command that reopens the
+        # session it was showing (`crates/tui/src/resume_hint.rs`).
+        farewell = screen_text(terminal.transcript[quit_start:])
+        if "Resume this session with" not in farewell or not re.search(
+            r"horon --resume session_[A-Za-z0-9_-]+", farewell
+        ):
+            raise Failure(f"no resume command after /quit\n--- after /quit ---\n{farewell[-600:]}")
         if POSIX and f"\x1b]0;horon · {name}" not in terminal.transcript:
             raise Failure(f"window title did not change to {name!r}\n--- transcript ---\n{terminal.transcript}")
         if POSIX:

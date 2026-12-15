@@ -173,6 +173,20 @@ pub(crate) struct Args {
     #[arg(long, global = true)]
     pub(crate) tool_profile: Option<String>,
 
+    /// UI and agent response language: auto (detect OS locale; fallback en) or en, ko, jp, zh, es (aliases: ja -> jp, cn -> zh).
+    #[arg(long, global = true, value_name = "LANG", value_parser = crate::config::LanguageSetting::parse_strict)]
+    pub(crate) language: Option<crate::config::LanguageSetting>,
+
+    /// IANA timezone: auto (detect host OS timezone; fallback UTC) or e.g. Asia/Seoul, America/New_York, UTC.
+    #[arg(
+        long,
+        visible_alias = "tz",
+        global = true,
+        value_name = "TZ",
+        value_parser = crate::config::TimezoneSetting::parse_strict
+    )]
+    pub(crate) timezone: Option<crate::config::TimezoneSetting>,
+
     #[command(flatten)]
     pub(crate) launch: super::launch_overrides::LaunchOverrideArgs,
 
@@ -377,6 +391,32 @@ pub(crate) enum Command {
         /// Install this locally compiled executable instead of the published agent asset
         #[arg(long, value_name = "PATH")]
         source_binary: Option<std::path::PathBuf>,
+    },
+
+    /// Check what Horon needs on this machine and install the missing packages
+    ///
+    /// Reports the interactive client, a model provider, git, Python 3.10+ for
+    /// `eval`, the Linux clipboard reader, and language servers for `lsp`.
+    /// Missing system packages are installed with the platform package manager
+    /// (Homebrew, apt-get, dnf, pacman, zypper, apk, pkg, winget or Scoop)
+    /// after one confirmation. The installers run it after a first interactive
+    /// install; `HORON_NO_SETUP=1` stops that.
+    Setup {
+        /// Report only and install nothing; exit 1 when a required item is missing
+        #[arg(long, conflicts_with = "yes")]
+        check: bool,
+
+        /// Install the missing packages without asking
+        #[arg(long)]
+        yes: bool,
+
+        /// Also install language servers for the `lsp` tool
+        #[arg(long)]
+        lsp: bool,
+
+        /// Emit the report as JSON and install nothing
+        #[arg(long, conflicts_with = "yes")]
+        json: bool,
     },
 
     /// Show build/version information in human or JSON form
@@ -703,9 +743,11 @@ pub(crate) enum ServerCommand {
         #[arg(long)]
         force: bool,
 
-        /// Let every running turn finish first: the server answers at once and
-        /// reloads once no session is generating. `horon update` uses this.
-        #[arg(long)]
+        /// Wait for clients to disconnect and background work to finish.
+        /// Return immediately. Older servers update on their next start.
+        // Installers use the alias so a pinned, older CLI rejects the request
+        // instead of treating an idle but connected session as safe to reload.
+        #[arg(long, alias = "when-disconnected")]
         when_idle: bool,
 
         /// Emit JSON instead of human-readable text

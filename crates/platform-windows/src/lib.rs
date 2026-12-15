@@ -8,12 +8,14 @@
 
 mod fs;
 pub mod ipc;
+mod locale;
 pub mod package_child;
 mod power;
 mod process_usage;
 mod resources;
 pub mod signal;
 pub mod term;
+mod timezone;
 mod tls;
 pub mod watch;
 
@@ -339,6 +341,14 @@ impl PlatformAdapter for Adapter {
                 .or_else(|| std::env::var_os("USERPROFILE"))
                 .map(|home| PathBuf::from(home).join("AppData/Roaming"))
         })
+    }
+
+    fn system_locale() -> Option<String> {
+        locale::system_locale()
+    }
+
+    fn system_timezone() -> Option<String> {
+        timezone::system_timezone()
     }
 
     fn atomic_replace(from: &Path, to: &Path) -> io::Result<()> {

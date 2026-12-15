@@ -34,6 +34,17 @@ impl Config {
 #       unless its current digest was trusted; --trust-workspace records that decision.
 
 [display]
+# UI and agent response language: "auto" (detect host OS language; fallback "en"),
+# or an explicit code: "en", "ko", "jp", "zh", "es" (aliases: "ja" -> "jp", "cn" -> "zh").
+# An explicit value always overrides OS detection. Env override: HORON_AGENT_LANGUAGE.
+language = "auto"
+
+# IANA timezone for prompts, schedules, logs, and UI display (default: "auto").
+# "auto" detects the host OS timezone (fallback: UTC). Set an explicit IANA
+# timezone name (for example "Asia/Seoul", "America/New_York", "Europe/London")
+# to override OS detection. Env override: HORON_AGENT_TIMEZONE.
+timezone = "auto"
+
 # Enable debug socket for external control/testing (default: false)
 debug_socket = false
 
@@ -579,13 +590,13 @@ swarm_deep_root_effort = "max"
 # Env override: HORON_AGENT_SWARM_SPAWN_MODE
 swarm_spawn_mode = "inline"
 #
-# How readily a top-level session hands work to swarm workers on its own.
+# How readily a top-level session delegates to task subagents outside explicit swarm mode.
 #   "auto"  - do small work inline; delegate two or more independent slices,
-#             or a broad unfamiliar area, in one parallel spawn_many (default)
+#             or a broad unfamiliar area, in one task call (default)
 #   "eager" - delegate every substantial change, test or investigation once
 #             the approach is settled
-#   "off"   - no delegation guidance; swarm runs only when asked
-# Child sessions, SDK sessions without swarm, and /effort swarm or swarm-deep
+#   "off"   - no automatic delegation guidance
+# Child sessions, sessions without task, and /effort swarm or swarm-deep
 # never carry it. Bundled roles: scout, reviewer, security-reviewer.
 # Env override: HORON_AGENT_SWARM_DELEGATION
 swarm_delegation = "auto"
@@ -764,6 +775,20 @@ max_body_bytes = 65536
 wait_max_secs = 300
 # Broadcast legs delivered concurrently.
 broadcast_concurrency = 16
+# External cross-session IRC policy: "ask" (default), "allow", "deny", or "confirm".
+external_policy = "ask"
+# Seconds to wait for an external IRC consent reply before failing closed.
+consent_timeout_secs = 60
+# Maximum direct messages one (sender, recipient) pair may send per window.
+peer_rate_limit = 30
+# Window length for peer_rate_limit, in seconds.
+peer_rate_window_secs = 60
+# Maximum external-session auto-wakes a target root session accepts per window.
+external_wake_budget = 20
+# Window length for external_wake_budget, in seconds.
+external_wake_window_secs = 600
+# Maximum consecutive unattended IRC-woken auto-turns before loop-breaking.
+max_auto_turns = 8
 
 [gateway]
 # Enable the WebSocket gateway for remote daemon clients

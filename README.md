@@ -75,6 +75,8 @@ It links three launchers: `horon`, the command every example here uses; `hrn`, t
 
 Release assets cover Linux (x86_64, aarch64), macOS (aarch64, x86_64), Windows (x86_64, aarch64) and FreeBSD (x86_64).
 
+A first install on a terminal ends with `horon setup`, which checks the interactive client, a model provider, git, Python 3.10+ (for `eval`) and, on a Linux desktop, the clipboard reader, and installs the missing packages with Homebrew, apt-get, dnf, pacman, zypper, apk, pkg, winget or Scoop after one confirmation. `HORON_NO_SETUP=1` skips it; run `horon setup` any time, or `horon setup --check` to only report.
+
 ## Quick start
 
 Point the agent at an endpoint. The profile's `type` picks the wire; this one is a local Chat Completions server and needs no key.
@@ -168,9 +170,11 @@ Headless mode covers every subcommand below except bare `horon`, which opens TUI
 
 `horon-tui` is TUI mode: a transcript pane that scrolls back and renders the model's Markdown, a multi-line editor that grows to eight rows, an approval prompt that parks a tool call and takes `y`, `a`, `n` or `esc`, model and session pickers, and a settings screen behind `/settings`. It is a separate package (`crates/tui`) on `horon-agent-sdk` and attaches to the same daemon and sessions as every other client, which is what keeps terminal libraries out of the agent binary.
 
-It starts when you run bare `horon`, `hrn` or `horon-agent` on a terminal. Three conditions are checked first (before starting any daemon): stdin and stdout are both terminals, `HORON_NO_TUI` is unset, and `horon-tui` sits next to the running executable. When all three hold, the command starts the server if none is running and replaces itself with `horon-tui`, handing over the working directory so the new session belongs to the directory you ran it from, and the session id when you passed `--resume <id>`. When a condition fails, it starts no daemon, names the condition and its remedy (printing the install hint only when `horon-tui` is missing), and exits `1`, so scripts and CI get the reason rather than a client or orphan daemon.
+It starts when you run bare `horon`, `hrn` or `horon-agent` on a terminal. Three conditions are checked first (before starting any daemon): stdin and stdout are both terminals, `HORON_NO_TUI` is unset, and `horon-tui` sits next to the running executable. When all three hold, the command starts the server if none is running and replaces itself with `horon-tui`, handing over the working directory so the new session belongs to the directory you ran it from, and the session id when you passed `--resume <id>` (a bare `--resume` opens the client's session list for that directory instead). When a condition fails, it starts no daemon, names the condition and its remedy (printing the install hint only when `horon-tui` is missing), and exits `1`, so scripts and CI get the reason rather than a client or orphan daemon.
 
-Run `horon --continue` to reopen the most recently active saved session in the current working directory. Use `--resume <id>` to pick a specific session.
+Run `horon --continue` to reopen the most recently active saved session in the current working directory. Use `--resume <id>` to pick a specific session, or bare `horon --resume` to choose a main session in this directory (a pipe prints the full list). Leaving the client prints `horon --resume <id>` for the session you were in.
+
+In Orca, load the [Horon plugin](packages/orca-plugin/README.md) to start or continue a session in the active workspace from the command palette.
 
 Use `horon --goal "Ship a fix" --goal-budget 1200` to attach an objective and token budget to a new session.
 

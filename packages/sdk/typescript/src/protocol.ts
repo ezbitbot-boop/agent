@@ -8,7 +8,7 @@
  */
 
 export const API_VERSION_MAJOR = 1;
-export const API_VERSION_MINOR = 32;
+export const API_VERSION_MINOR = 33;
 
 export const A2UI_VERSION_V1_0 = "1.0" as const;
 export const A2UI_VERSION_V0_9 = "v0.9" as const;
@@ -91,7 +91,10 @@ export type RuntimeCommand =
   | "mcp"
   | "package_commands"
   | "package_command"
-  | "resources";
+  | "resources"
+  | "irc"
+  | "language"
+  | "timezone";
 
 /** How one package command runs: a Markdown template or a child process. */
 export type PackageCommandKind = "template" | "executable";
@@ -200,6 +203,8 @@ export interface SessionEditStats {
 export interface SessionInfo {
   edit_stats?: SessionEditStats;
   session_id: string;
+  /** The stored session has a parent, including tasks and forks. */
+  has_parent?: boolean;
   /** Swarm owner, never the transcript's ordinary fork parent. */
   parent_session_id?: string;
   /** Stable task/role label, separate from the canonical display title. */
@@ -891,6 +896,7 @@ export type ApiRequest =
   | { req: "set_reasoning_effort"; session_id: string; effort: string }
   | { req: "compact"; session_id: string; method?: "handoff" }
   | { req: "rename_session"; session_id: string; title?: string }
+  | { req: "set_initial_title"; session_id: string; title: string }
   | { req: "set_session_saved"; session_id: string; saved: boolean; label?: string }
   | { req: "rewind_undo"; session_id: string }
   /** Without `client_ids`, clears the queue (replies `ok`). With them, replies `soft_interrupts_cancelled`. */
@@ -1485,6 +1491,7 @@ export const KNOWN_REQUEST_KINDS = [
   "set_reasoning_effort",
   "compact",
   "rename_session",
+  "set_initial_title",
   "set_session_saved",
   "rewind_undo",
   "cancel_soft_interrupts",

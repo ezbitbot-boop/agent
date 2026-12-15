@@ -19,7 +19,15 @@ horon-agent builds the system prompt in several layers. Two of them are files th
 4. Native markdown rules: `# Rules` (always-applied bodies) and `# Available Rules` (summary index of conditional rules), captured in `StaticPromptSources` at session boundaries (see the "Rules" section below).
 5. Prompt overlay: `./.horon/prompt-overlay.md` and `~/.horon/prompt-overlay.md`.
 6. Preferred tools: `./.horon/preferred-tools.md` and `~/.horon/preferred-tools.md`.
-7. Memory and the active skill prompt. These are not part of the system prompt: they reach the model as reminders appended to the conversation (the turn context and the memory summary, see [Requests only grow](/reference/runtime/turns#requests-only-grow-the-turn-context)). Where the skill list comes from is in the "Skills" section below.
+7. Memory, the active timezone directive (`# Timezone`), the active skill prompt, and `# Response Language`. These are not part of the static system prompt: they reach the model as append-only reminders at the end of the conversation (the turn context and the memory summary, see [Requests only grow](/reference/runtime/turns#requests-only-grow-the-turn-context)), so switching language or timezone mid-session never invalidates the cached static prefix. `# Timezone` is emitted when the active IANA zone, UTC offset, or local date diverges from `# Session Context` (or after an earlier `# Timezone` update in the session) and carries day-level `Today` / `Tomorrow` / `Yesterday` dates without wall-clock seconds, so unchanged same-day sessions add zero turn-context bytes and same-day tool rounds preserve KV-cache prefix hits while mid-session switches, midnight rollovers, and DST transitions take effect immediately. Where the skill list comes from is in the "Skills" section below.
+
+### Response language (`# Response Language`)
+
+The agent's user-facing response language defaults to `auto`, which detects the host OS/device locale (macOS `CoreFoundation`, Linux locale environment variables and `/etc/locale.conf`, Windows `GetUserDefaultLocaleName`) and normalizes regional tags into five canonical codes: `en`, `ko`, `jp`, `zh`, and `es` (aliases `ja -> jp` and `cn -> zh` are normalized on input). Unsupported or unreadable locales fall back to `en`. An explicit setting (`--language`, `HORON_AGENT_LANGUAGE`, `[display] language`, or `/language`) always overrides OS detection, and setting `auto` returns to device detection.
+
+- **Cache-invariant delivery**: `crates/base/src/prompt/system_prompt.md` stays static and defaults to English. When the effective language is non-English (or when a session switches back to `en` after a prior `# Response Language` directive), `# Response Language` is appended in `SplitSystemPrompt::dynamic_part` (`# Turn context`). A default English session with no language switch pays zero extra prompt bytes.
+- **Full user-facing scope**: The directive covers all user-visible prose from both the main agent and child sessions (`task` subagents, `swarm` workers, `/side` consults, `/fork`, and `irc` wakes): explanations, summaries, questions, error/recovery guidance, and progress updates. The agent answers in the configured language even when the user writes in another language, unless the user explicitly asks to reply in another language.
+- **Technical terms stay intact**: `git`, `branch`, `commit`, `PR`, shell commands, flags, code snippets, file paths, identifiers, logs, and tool arguments are never force-translated.
 
 ### Adding guidance (the most common task)
 
@@ -172,21 +180,16 @@ not move with a session transferred to another machine.
 ### Request-level automatic delegation (`swarm_delegation`)
 
 `Agent::build_request_system_prompt` (`crates/app-core/src/agent/prompting.rs`,
-`crates/app-core/src/agent/swarm_delegation.rs`) appends a cacheable ``# Sub-agents (`swarm`)``
-section to the request's `static_part` whenever `swarm` is reachable in that request's tool catalog
-(either directly or through `toolbox` / provider-native deferred loading), independent of whether
-Python `eval` is enabled. When `swarm` is deferred behind `toolbox`, the section appends the
-one-shot `toolbox` `action: "run"`, `tool: "swarm"` call pattern so the coordinator delegates in one
-turn without switching effort first.
+`crates/app-core/src/agent/swarm_delegation.rs`) adds a cacheable ``# Sub-agents (`task`)`` section
+when the root can call `task` directly, through `toolbox`, or through native deferred loading.
+It recommends `task` for ordinary delegation and reserves `swarm` for explicit user commands.
+Disabling `[features] swarm` leaves `task` available. The section is omitted for child sessions,
+SDK `system_prompt` overrides and explicit `swarm` or `swarm-deep` effort, which has its own directive.
 
-The section is omitted for child sessions (`parent_id.is_some()`), SDK `system_prompt` overrides,
-sessions whose tool surface cannot reach `swarm`, `[features] swarm = false`, and sessions already in
-`swarm` or `swarm-deep` effort (which carry `SWARM_EFFORT_DIRECTIVE` instead). `[agents]
-swarm_delegation` (`HORON_AGENT_SWARM_DELEGATION`) selects the policy: `"auto"` (default) keeps
-single-file edits (~30 lines or under) and single cohesive slices inline while fanning out 2+
-independent slices or unfamiliar codebase mapping, `"eager"` delegates multi-step work once
-cross-slice contracts are clear, and `"off"` disables the section (see
-[Named agent definitions](/reference/runtime/swarm-task-graph)).
+`[agents] swarm_delegation` (`HORON_AGENT_SWARM_DELEGATION`) controls the advice. `auto` keeps
+cohesive work inline and delegates independent work or broad exploration. `eager` favors delegation
+for multi-step work. `off` omits the section. Tool access still follows the profile and
+[named agent definitions](/reference/runtime/swarm-task-graph).
 
 ## Per-turn effort keywords
 
@@ -267,7 +270,7 @@ Key matching ignores `-`, `_`, and ASCII case, and a frontmatter block that is n
 
 ### Reading rules and glob attachment
 
-- The model loads any active rule on demand with `read` at `rule://<name>` (see [`TOOLS.md`](/reference/runtime/tools)).
+- The model loads any active rule on demand with `read` at `rule://<name>` (see [`tools.mdx`](/reference/runtime/tools)).
 - When `read`, `edit`, `write`, or `apply_patch` touches a file inside the working directory whose workspace-relative path matches a conditional rule's `globs`, `nested_agents::inject_rules_for_path` appends `<project-rule path="rule://<name>">` once per session (up to 16 KiB per rule and 32 KiB per call across 64 tracked sessions). Always-applied rules and rules already read through `read rule://<name>` in that session are skipped so bodies are never duplicated.
 
 ## Skills
@@ -310,7 +313,7 @@ On Unix, `FileStamp` looks at length, modification time in nanoseconds, change t
 
 ### Reading and invoking skills
 
-- The model reads `skill://<name>` with `read` to get the body. The result starts with `## Skill: <name>` and the skill folder (`Base directory`). `skill://<name>/<path>` reads a file inside that folder. The detailed rules are in the "Reading skills" section of [`TOOLS.md`](/reference/runtime/tools).
+- The model reads `skill://<name>` with `read` to get the body. The result starts with `## Skill: <name>` and the skill folder (`Base directory`). `skill://<name>/<path>` reads a file inside that folder. The detailed rules are in the "Reading skills" section of [`tools.mdx`](/reference/runtime/tools).
 - A user invokes a skill with `/<name> task` or `/skill:<name> task`. Only registered names match after `/skill:`, and when the first token looks like a file path (it contains a dot or a backslash) it is not treated as an invocation even if it equals a registered name. That protects input such as `/tmp/x.png` dropped into the terminal.
 - When the list exceeds 48 KiB, descriptions are dropped first; if it still overflows, the name list is cut and the missing count is recorded. Skipped skills remain usable through `skill://` and `/skill:`.
 

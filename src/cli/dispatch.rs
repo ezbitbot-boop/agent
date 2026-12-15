@@ -91,7 +91,17 @@ pub(crate) async fn run_main(mut args: Args) -> Result<()> {
     if let Some(Command::Config { ref command }) = args.command {
         return commands::config_cli::run(command);
     }
-    if args.command.is_none() && args.resume.as_deref() == Some("") {
+    // Bare `--resume` on a terminal that can start the interactive client opens
+    // that client's session list for this directory. Every other shape (a pipe,
+    // `HORON_NO_TUI`, no `horon-tui`) keeps printing the list, which is what
+    // scripts read.
+    if args.command.is_none()
+        && args.resume.as_deref() == Some("")
+        && !matches!(
+            super::tui_handoff::decide_for_process(),
+            super::tui_handoff::Handoff::Exec(_)
+        )
+    {
         return super::sessions::list_sessions_for_resume();
     }
     if !matches!(&args.command, Some(Command::Run { no_session: true, .. })) {
@@ -258,7 +268,7 @@ pub(crate) async fn run_main(mut args: Args) -> Result<()> {
             unreachable!("handled by startup")
         }
         Some(Command::Changelog { .. }) => unreachable!("handled by startup"),
-        Some(Command::Agents | Command::Images(_)) => unreachable!("handled by startup"),
+        Some(Command::Agents | Command::Images(_) | Command::Setup { .. }) => unreachable!("handled by startup"),
         Some(Command::Version { json }) => {
             commands::run_version_command(json)?;
         }
@@ -425,12 +435,22 @@ fn apply_tool_launch_flags(args: &Args) {
     if let Some(threshold) = args.mcp_tools_token_threshold {
         crate::env::set_var("HORON_AGENT_MCP_TOOLS_TOKEN_THRESHOLD", threshold.to_string());
     }
+    if let Some(language) = args.language {
+        crate::env::set_var("HORON_AGENT_LANGUAGE", language.as_str());
+        crate::effective_settings::record_launch_flag("HORON_AGENT_LANGUAGE", "--language");
+    }
+    if let Some(timezone) = args.timezone {
+        crate::env::set_var("HORON_AGENT_TIMEZONE", timezone.as_str());
+        crate::effective_settings::record_launch_flag("HORON_AGENT_TIMEZONE", "--timezone");
+    }
     if args.tool_profile.is_some()
         || args.tools.is_some()
         || args.disabled_tools.is_some()
         || args.disable_base_tools
         || args.mcp_tools.is_some()
         || args.mcp_tools_token_threshold.is_some()
+        || args.language.is_some()
+        || args.timezone.is_some()
     {
         crate::config::invalidate_config_cache();
     }
@@ -497,7 +517,7 @@ fn resolve_resume_arg(args: &mut Args) -> Result<()> {
                     ResumeResolutionFailureAction::Exit => {
                         eprintln!("Error: {}", e);
                         if !output::quiet_enabled() {
-                            eprintln!("\nUse `horon-agent --resume` to list available sessions.");
+                            eprintln!("\nUse `horon --resume` to list available sessions.");
                         }
                         std::process::exit(1);
                     }
@@ -565,6 +585,13 @@ async fn run_default_command(args: Args) -> Result<()> {
     }
     startup_profile::mark("crash_resume_hint");
 
+    // A home that was never set up and has no provider runs `horon setup` once
+    // here, so an install that did not run it (npm, a container, a copied
+    // binary) still checks git, Python and the clipboard reader first.
+    if args.resume.is_none() && args.goal.is_none() {
+        super::startup::setup::maybe_run_on_first_launch();
+    }
+    startup_profile::mark("first_launch_setup");
     startup_profile::mark("client_mode_start");
     let handoff = super::tui_handoff::decide_for_process();
     if !matches!(handoff, super::tui_handoff::Handoff::Exec(_)) {
@@ -574,6 +601,8 @@ async fn run_default_command(args: Args) -> Result<()> {
             args.goal.as_deref().zip(args.goal_budget),
             &args.add_dir,
             args.plan,
+            args.language,
+            args.timezone,
         );
     }
 
@@ -636,6 +665,8 @@ async fn run_default_command(args: Args) -> Result<()> {
         args.goal.as_deref().zip(args.goal_budget),
         &args.add_dir,
         args.plan,
+        args.language,
+        args.timezone,
     )
 }
 

@@ -10,11 +10,11 @@ A session resolves one load tier per tool at start and keeps it until the sessio
 | `discoverable` | Named in the system prompt's `# Additional tools` list; reach it through `toolbox` |
 | `off` | Not available |
 
-The default `core` profile reaches every built-in tool. It sends these twelve eagerly: `read`, `write`, `edit`, `apply_patch`, `bash`, `ls`, `agentgrep`, `todo`, `task`, `wait`, `web_search`, `webfetch` (plus `eval` when Python is on `PATH`, plus `toolbox`). Everything else is listed by name.
+In a default `core` root session, these twelve tools are eager: `read`, `write`, `edit`, `apply_patch`, `bash`, `ls`, `agentgrep`, `todo`, `task`, `wait`, `web_search`, `webfetch` (plus `eval` when Python is on `PATH`, plus `toolbox`). Other enabled built-ins are listed by name. MCP discovery can also be eager. Mode-specific tools require their own session or client, such as an A2UI renderer.
 
 | Profile | What the model gets |
 | --- | --- |
-| `core` (default) | Twelve eager tools, `toolbox`, and a list of the rest |
+| `core` (default) | Eager tools above and a `toolbox` index for the rest |
 | `full` | Every built-in tool; non-core ones as deferred definitions |
 | `acp` | Default for `horon acp`; every allowed tool eager, no list |
 | `minimal` / `lite` | A small eager set |
@@ -52,8 +52,8 @@ The listed set is fixed at the first request and survives `/clear`; only the pro
 | `manage_skill` | Create and edit skills | [skills.md](skills.md) |
 | `mcp`, `mcp_search`, `mcp_call` | MCP servers and their tools | [mcp.md](mcp.md) |
 | `memory` (`wiki`) / `retain`, `recall`, `reflect`, `memory_edit`, `learn` (`mnemopi`, `hindsight`) | Durable memories (per `[memory] backend`) | [memory.md](memory.md) |
-| `task` | Delegate independent work, then receive each child’s result | [oh-my-pi-parity.md](oh-my-pi-parity.md) |
-| `swarm` | Sub-agents and task graphs | [swarm.md](swarm.md) |
+| `task` | Default subagents for independent work and live IRC | [oh-my-pi-parity.md](oh-my-pi-parity.md) |
+| `swarm` | Explicit swarm coordination and task graphs | [swarm.md](swarm.md) |
 | `irc` | Messages between agents of one daemon | [irc.md](irc.md) |
 | `generate_image` | Images through the profile's `image` role (registered only when the profile has one; `[tools] generate_image = false` removes it) | [providers.md](providers.md) |
 | `horon` | Search these docs; read one with `read horon://<page>` | [read-addresses.md](read-addresses.md) |

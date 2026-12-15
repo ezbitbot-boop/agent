@@ -21,7 +21,7 @@ from __future__ import annotations
 from typing import Any, Literal, TypeAlias, TypedDict
 
 API_VERSION_MAJOR = 1
-API_VERSION_MINOR = 32
+API_VERSION_MINOR = 33
 
 A2UI_VERSION_V1_0 = "1.0"
 A2UI_VERSION_V0_9 = "v0.9"
@@ -120,6 +120,9 @@ RuntimeCommand: TypeAlias = Literal[
     "package_commands",
     "package_command",
     "resources",
+    "irc",
+    "language",
+    "timezone",
 ]
 
 PackageCommandKind: TypeAlias = Literal["template", "executable"]
@@ -367,6 +370,8 @@ class SessionInfo(TypedDict, total=False):
     session_id: str
     status: str
     edit_stats: SessionEditStats
+    # The stored session has a parent, including tasks and forks.
+    has_parent: bool
     # Swarm owner, never the transcript's ordinary fork parent.
     parent_session_id: str
     # Stable task/role label, separate from the canonical display title.
@@ -1118,6 +1123,7 @@ KNOWN_REQUEST_KINDS: tuple[str, ...] = (
     "set_reasoning_effort",
     "compact",
     "rename_session",
+    "set_initial_title",
     "set_session_saved",
     "rewind_undo",
     "cancel_soft_interrupts",

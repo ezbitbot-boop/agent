@@ -10,7 +10,7 @@
 //! it maps a [`Command`] to the SDK call of the same name and forwards
 //! [`ApiEvent`]s unchanged.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 use std::time::Duration;
@@ -19,7 +19,7 @@ use horon_agent_sdk::api::{ApiEvent, ApiRequest, HandoffCompaction, PermissionDe
 use horon_agent_sdk::{
     ConnectOptions, Error, ErrorKind, EventStream, HistoryMessage, HoronAgentClient, RuntimeCommand, SessionInfo,
 };
-use time::{OffsetDateTime, UtcOffset};
+use time::OffsetDateTime;
 
 use crate::context::ContextReport;
 
@@ -59,7 +59,7 @@ mod side_tests;
 mod skills_tests;
 
 pub use jobs::BackgroundJobRow;
-pub use messages::{Command, Incoming};
+pub use messages::{Command, Incoming, WithdrawPurpose};
 pub use package_commands::PackageOutcome;
 pub use swarm::SwarmRow;
 
@@ -162,6 +162,7 @@ pub struct AttachedSession {
 
 /// The handles one connected UI keeps.
 pub struct Runtime {
+    pub session_id: String,
     /// Queue to the bridge thread.
     pub commands: Sender<Command>,
     /// Queue from the bridge thread.
@@ -208,20 +209,17 @@ pub struct Runtime {
 /// client and daemon built against different protocol versions, and a session
 /// id the daemon does not have.
 pub fn connect(options: ConnectOptions, attach: Option<&str>, working_dir: Option<&str>) -> Result<Runtime, String> {
-    // Read before the options are consumed by the connection: an explicit
-    // socket names an endpoint the client did not start, and a forwarded one
-    // speaks for a harness on another machine. Only the default resolution is
-    // this user's own daemon, because `ensure_runtime` launches it here.
-    let local = options.socket_path.is_none() && std::env::var_os("HORON_AGENT_API_SOCKET").is_none();
     let socket = options
         .socket_path
         .clone()
         .unwrap_or_else(horon_agent_sdk::api::api_socket_path);
     // Kept before the connection takes the options: `/new` needs a connection
     // of its own, because one connection gets one session from its first
-    // create.
+    // create. It also records whether the endpoint is this user's own daemon
+    // (see `Dial::local`).
     let dial = sessions::Dial::of(&options);
-    let client = HoronAgentClient::connect(options).map_err(|error| explain_connect(&error, &socket))?;
+    let local = dial.local;
+    let client = HoronAgentClient::connect(options).map_err(|error| sessions::explain_connect(&error, &socket))?;
     // Subscribed before the request, because the identity event (provider,
     // model, reasoning effort) is published while the request is in flight: the
     // daemon answers a create's catalog probe, and a stream opened after the
@@ -256,6 +254,7 @@ pub fn connect(options: ConnectOptions, attach: Option<&str>, working_dir: Optio
         })
         .map_err(|error| format!("could not start the harness bridge thread: {error}"))?;
     Ok(Runtime {
+        session_id: session.session_id,
         commands: command_tx,
         events: event_rx,
         description,
@@ -263,28 +262,6 @@ pub fn connect(options: ConnectOptions, attach: Option<&str>, working_dir: Optio
         local,
         scope: socket.display().to_string(),
     })
-}
-
-/// What to tell the user when the first connection fails.
-fn explain_connect(error: &Error, socket: &Path) -> String {
-    match &error.kind {
-        ErrorKind::ConnectFailed { path, cause } => {
-            let where_ = path.as_deref().unwrap_or(socket).display();
-            format!("no harness answered at {where_}. Start the daemon (horon-agent serve) and try again. {cause}")
-        }
-        ErrorKind::UnsupportedVersion {
-            client_major,
-            server_major,
-            ..
-        } => match server_major {
-            Some(server) => format!(
-                "this UI speaks protocol v{client_major} but the running daemon speaks v{server}. \
-                 Update the daemon and the UI to the same release."
-            ),
-            None => format!("the daemon did not complete the v{client_major} handshake. Restart it and try again."),
-        },
-        _ => format!("cannot reach the harness: {error}"),
-    }
 }
 
 /// The bridge thread: alternate between pumping events and reading commands.
@@ -354,6 +331,7 @@ fn run_worker(
     if !report_usage(&events, &client, &session_id) {
         return;
     }
+    let mut held = steer::Held::default();
     loop {
         // The connection flag is read by the pump so a dead transport is
         // reported even while the client sits idle with nothing to send.
@@ -397,21 +375,25 @@ fn run_worker(
                 return;
             }
         }
+        if !held.release(&events, step) {
+            return;
+        }
         match step {
             Step::UiGone => return,
-            // A reload (an update, say) closes the socket for the handoff;
-            // the session survives it, so the worker attaches to it again.
+            // A manual reload closes the socket for the handoff.
+            // The session survives it, so the worker attaches to it again.
             Step::Closed => {
                 let followed = (&mut client, &mut stream, &mut session_id, &mut working_dir);
                 if !reconnect::recover(&dial, &socket, &events, followed) {
                     return;
                 }
             }
-            flowing => match take_command(&commands, flowing == Step::Flowing) {
+            // A steer and a withdraw are answered apart and held (`steer::Held`).
+            flowing => match held.serve(&client, &session_id, take_command(&commands, flowing == Step::Flowing)) {
                 CommandPoll::Command(command) => {
                     // The text is captured before the command is moved, so a
                     // failure can hand it back to the client.
-                    let sent_text = match &command {
+                    let mut sent_text = match &command {
                         Command::Text(text, _) => Some(text.clone()),
                         _ => None,
                     };
@@ -505,8 +487,22 @@ fn run_worker(
                                 Err(error) => Err(error),
                             }
                         }
+                        // The report names the session's file only when the
+                        // harness is this machine's, which the dial knows.
+                        Command::SessionInfo => runtime::session_info(&client, &session_id, dial.local).map(Some),
                         other => serve(&client, &session_id, other),
                     };
+                    if served.is_ok()
+                        && let Some(text) = sent_text.take()
+                        && events
+                            .send(Incoming::PromptAccepted {
+                                session_id: session_id.clone(),
+                                text,
+                            })
+                            .is_err()
+                    {
+                        return;
+                    }
                     match served {
                         Ok(None) => {}
                         Ok(Some(incoming)) => {
@@ -845,10 +841,6 @@ fn serve(client: &HoronAgentClient, session_id: &str, command: Command) -> Resul
         // request: the harness stores the level and answers with the state it
         // now reports.
         Command::Effort(level) => runtime::set(client, session_id, &level),
-        // A steer answers with the text it carried rather than a line: the
-        // client matches that against the messages it is holding, so one
-        // refusal restores exactly the messages it was about.
-        Command::Steer(text, images) => Ok(Some(steer::send(client, session_id, &text, images))),
         // The edit belongs to the session whose list the user saw. A command
         // that outlived an attach is not applied to the session the worker
         // moved to; nothing is guessed about the list the new session holds.
@@ -886,7 +878,6 @@ fn serve(client: &HoronAgentClient, session_id: &str, command: Command) -> Resul
         } => package_commands::run(client, session_id, &package_id, &command, &arguments, &display).map(Some),
         Command::Stats => runtime::stats(client, session_id).map(Some),
         Command::Resources => runtime::resources(client, session_id).map(Some),
-        Command::SessionInfo => runtime::session_info(client, session_id).map(Some),
         other => apply(client, session_id, other).map(|message| message.map(Incoming::Info)),
     }
 }
@@ -918,6 +909,18 @@ fn apply(client: &HoronAgentClient, session_id: &str, command: Command) -> Resul
                 Some(message)
             })
         }
+        Command::InitialTitle {
+            session_id: owner,
+            title,
+        } => {
+            if owner == session_id {
+                client.notify(ApiRequest::SetInitialTitle {
+                    session_id: owner,
+                    title,
+                })?;
+            }
+            Ok(None)
+        }
         Command::Rename(title) => client.rename_session(session_id, Some(title)).map(|()| None),
         Command::Archive { session_id, archived } => {
             if archived {
@@ -925,7 +928,7 @@ fn apply(client: &HoronAgentClient, session_id: &str, command: Command) -> Resul
                 Ok(Some("session archived; open /archived to restore it".to_owned()))
             } else {
                 client.restore_session(&session_id)?;
-                Ok(Some("session restored to the recent list".to_owned()))
+                Ok(Some("session restored".to_owned()))
             }
         }
         // Answered before they reach this point: they carry a structure rather
@@ -944,7 +947,8 @@ fn apply(client: &HoronAgentClient, session_id: &str, command: Command) -> Resul
         | Command::CancelBackgroundTerminal(_)
         | Command::DaemonSettings
         | Command::Retry
-        | Command::Steer(..)
+        | Command::Steer { .. }
+        | Command::Withdraw { .. }
         | Command::SetTodoStatus { .. }
         | Command::Runtime { .. }
         | Command::PackageCommand { .. }
@@ -989,11 +993,17 @@ fn context_report(command: RuntimeCommand, data: &serde_json::Value) -> Option<C
 /// How much of a derived label a row keeps.
 const LABEL_CHARS: usize = 80;
 
-/// One row per stored session in the client's directory, newest first.
-///
-/// The stored history is read once per session: a row's label, when the record
-/// carries no title, and its preview both come from those messages, so the list
-/// costs one read per row rather than one per thing a row shows.
+fn picker_sessions(sessions: &mut Vec<SessionInfo>, working_dir: Option<&str>, archived: bool) {
+    // A swarm coordinator also has a status. Older bridges only identify workers by their owner.
+    sessions.retain(|session| {
+        session.archived == archived
+            && (archived || (!session.has_parent && session.parent_session_id.is_none()))
+            && in_directory(session, working_dir)
+    });
+    sessions.sort_by_key(|session| std::cmp::Reverse(activity(session)));
+}
+
+/// Read each visible session once for both its fallback label and preview.
 fn session_rows(
     client: &HoronAgentClient,
     current: &str,
@@ -1022,8 +1032,7 @@ fn session_rows(
     } else {
         client.list_sessions()?
     };
-    sessions.retain(|session| session.archived == archived && in_directory(session, working_dir));
-    sessions.sort_by_key(|session| std::cmp::Reverse(activity(session)));
+    picker_sessions(&mut sessions, working_dir, archived);
     let mut rows = Vec::with_capacity(sessions.len());
     for session in &sessions {
         let messages = sessions::peek(client, &session.session_id);
@@ -1121,13 +1130,10 @@ fn moment(ms: i64) -> Option<String> {
         // Out of the calendar the clock can name: no time, as the old lookup did.
         return None;
     };
-    // The offset is read for that instant, so a past daylight-saving period
-    // keeps its own wall clock; a host with no zone leaves the record in UTC.
-    let offset = match UtcOffset::local_offset_at(at) {
-        Ok(offset) => offset,
-        Err(_) => UtcOffset::UTC,
-    };
-    let local = at.to_offset(offset);
+    // The offset is read for that instant in the active timezone, so a past
+    // daylight-saving period keeps its own wall clock.
+    let tz = horon_agent_tool_types::active_timezone();
+    let local = at.to_offset(tz.offset_at(at));
     let (month, day, hour, minute) = (u8::from(local.month()), local.day(), local.hour(), local.minute());
     Some(format!("{month:02}-{day:02} {hour:02}:{minute:02}"))
 }

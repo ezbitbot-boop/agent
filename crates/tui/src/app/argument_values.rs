@@ -240,6 +240,37 @@ pub(super) fn subcommands(command: &str) -> Option<&'static [Word]> {
         }
         // A run starts with a number of hours, which is free text; the words
         // are the ones that read or stop the run in progress.
+        "language" => {
+            const {
+                &[
+                    word("auto", "use device language (fallback en)"),
+                    word("en", "English"),
+                    word("ko", "한국어"),
+                    word("jp", "日本語"),
+                    word("zh", "中文"),
+                    word("es", "Español"),
+                    alias("ja", "jp"),
+                    alias("cn", "zh"),
+                ]
+            }
+        }
+        "timezone" | "tz" => {
+            const {
+                &[
+                    word("auto", "use device timezone (fallback UTC)"),
+                    word("status", "show active timezone and source"),
+                    word("reset", "reset to device timezone (auto)"),
+                    word("UTC", "Coordinated Universal Time"),
+                    word("Asia/Seoul", "Korea Standard Time"),
+                    word("Asia/Tokyo", "Japan Standard Time"),
+                    word("America/New_York", "Eastern Time"),
+                    word("America/Los_Angeles", "Pacific Time"),
+                    word("Europe/London", "United Kingdom Time"),
+                    word("Europe/Berlin", "Central European Time"),
+                    word("Australia/Sydney", "Australian Eastern Time"),
+                ]
+            }
+        }
         "overnight" => {
             const {
                 &[

@@ -290,12 +290,28 @@ fn a_blank_title_is_no_title_and_a_long_one_is_cut() {
 #[test]
 fn the_newest_session_comes_first_and_undated_ones_last() {
     let older = record(r#"{"session_id":"older","status":"idle","updated_at_ms":1000}"#);
-    let newer = record(r#"{"session_id":"newer","status":"idle","last_active_at_ms":2000}"#);
+    let newer = record(r#"{"session_id":"newer","status":"idle","last_active_at_ms":2000,"swarm_status":"ready"}"#);
     let bare = record(r#"{"session_id":"bare","status":"idle"}"#);
-    let mut sessions = [bare.clone(), older.clone(), newer.clone()];
-    sessions.sort_by_key(|session| std::cmp::Reverse(activity(session)));
+    let task = record(r#"{"session_id":"task","status":"idle","has_parent":true,"saved":true}"#);
+    let worker =
+        record(r#"{"session_id":"worker","status":"idle","parent_session_id":"newer","swarm_status":"completed"}"#);
+    let mut sessions = vec![bare, task, older, worker, newer];
+    picker_sessions(&mut sessions, None, false);
     let order: Vec<&str> = sessions.iter().map(|session| session.session_id.as_str()).collect();
     assert_eq!(order, vec!["newer", "older", "bare"]);
+}
+
+#[test]
+fn archived_children_remain_available_for_restore() {
+    let mut sessions = vec![
+        record(r#"{"session_id":"main","status":"idle"}"#),
+        record(
+            r#"{"session_id":"child","status":"idle","archived":true,"has_parent":true,"parent_session_id":"main"}"#,
+        ),
+    ];
+    picker_sessions(&mut sessions, None, true);
+    assert_eq!(sessions.len(), 1);
+    assert_eq!(sessions[0].session_id, "child");
 }
 
 #[test]
@@ -340,4 +356,104 @@ fn a_directory_is_matched_through_another_spelling_and_only_then() {
         in_directory(&elsewhere, None),
         "a client with no directory hid sessions"
     );
+}
+
+#[test]
+fn session_file_names_the_event_log_a_local_session_keeps() {
+    let home = tempfile::tempdir().expect("home");
+    let dir = home.path().join("sessions").join("session_a");
+    std::fs::create_dir_all(&dir).expect("session dir");
+    std::fs::write(dir.join("events.jsonl"), "{}\n").expect("log");
+    assert_eq!(
+        runtime::file_line(Some(home.path()), "session_a"),
+        format!("File: {}\n", dir.join("events.jsonl").display())
+    );
+}
+
+#[test]
+fn session_file_names_the_single_file_an_older_build_wrote() {
+    let home = tempfile::tempdir().expect("home");
+    let sessions = home.path().join("sessions");
+    std::fs::create_dir_all(&sessions).expect("sessions dir");
+    std::fs::write(sessions.join("session_old.json"), "{}").expect("single-file record");
+    assert_eq!(
+        runtime::file_line(Some(home.path()), "session_old"),
+        format!("File: {}\n", sessions.join("session_old.json").display())
+    );
+}
+
+#[test]
+fn session_file_says_when_nothing_is_stored_yet_or_the_harness_is_remote() {
+    let home = tempfile::tempdir().expect("home");
+    let expected = home.path().join("sessions").join("session_new").join("events.jsonl");
+    assert_eq!(
+        runtime::file_line(Some(home.path()), "session_new"),
+        format!(
+            "File: {} (not on disk yet; written after the first message)\n",
+            expected.display()
+        )
+    );
+    assert_eq!(
+        runtime::file_line(None, "session_new"),
+        "File: kept by the remote harness\n"
+    );
+}
+
+fn accepted(id: &str) -> Incoming {
+    Incoming::Steered {
+        id: id.to_string(),
+        tracked: true,
+    }
+}
+
+/// Answers already back from the daemon, waiting for their pass.
+fn holding(answers: Vec<Incoming>) -> steer::Held {
+    steer::Held { answers, passes: 0 }
+}
+
+#[test]
+fn an_answer_waits_for_the_events_sent_before_it() {
+    let (events, received) = mpsc::channel();
+    let mut held = holding(vec![accepted("steer-1")]);
+    let mut queue = burst(3);
+
+    let step = pump(&events, |_| Ok::<_, Error>(queue.pop_front()), || false, "s1");
+    assert!(held.release(&events, step), "the UI listens");
+    assert!(
+        received
+            .try_iter()
+            .all(|incoming| matches!(incoming, Incoming::Event(_))),
+        "a pass that forwarded events keeps the answer back"
+    );
+
+    let step = pump(&events, |_| Ok::<_, Error>(queue.pop_front()), || false, "s1");
+    assert_eq!(step, Step::Idle);
+    assert!(held.release(&events, step));
+    assert_eq!(
+        received.try_iter().collect::<Vec<_>>(),
+        vec![accepted("steer-1")],
+        "an empty read releases it"
+    );
+    assert!(held.answers.is_empty());
+}
+
+#[test]
+fn a_busy_stream_does_not_hold_an_answer_for_ever() {
+    let mut held = holding(vec![accepted("steer-1")]);
+    for _ in 1..steer::HOLD_PASSES {
+        assert!(held.take(Step::Flowing).is_empty());
+    }
+    assert_eq!(held.take(Step::Flowing), vec![accepted("steer-1")]);
+}
+
+#[test]
+fn a_closed_stream_releases_every_held_answer_in_order() {
+    let mut held = holding(vec![accepted("steer-1"), accepted("steer-2")]);
+    assert_eq!(held.take(Step::Closed), vec![accepted("steer-1"), accepted("steer-2")]);
+}
+
+#[test]
+fn nothing_is_released_to_a_client_that_left() {
+    let mut held = holding(vec![accepted("steer-1")]);
+    assert!(held.take(Step::UiGone).is_empty());
 }

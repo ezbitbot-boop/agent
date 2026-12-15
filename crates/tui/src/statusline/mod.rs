@@ -27,7 +27,7 @@ use std::borrow::Cow;
 
 use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span};
-use time::{OffsetDateTime, Time, UtcOffset};
+use time::{OffsetDateTime, Time};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::settings::Settings;
@@ -291,6 +291,8 @@ pub struct StatusData<'a> {
     /// Each running tool's share of the machine, already drawn as the segment
     /// shows it; `None` while no tool process runs.
     pub resources: Option<&'a str>,
+    /// Active UI language for status words (`idle`, `running`, `disconnected`).
+    pub language: horon_agent_tool_types::Language,
 }
 
 /// A named arrangement of segments.
@@ -473,10 +475,8 @@ fn named_segments(settings: &Settings, key: &str, warnings: &mut Vec<String>) ->
 /// The local wall-clock time, read once per frame by the renderer.
 pub fn local_now() -> Time {
     let now = OffsetDateTime::now_utc();
-    // A host with no usable time zone falls back to UTC rather than drawing
-    // nothing; the clock segment still shows a moving time.
-    let offset = UtcOffset::local_offset_at(now).unwrap_or(UtcOffset::UTC);
-    now.to_offset(offset).time()
+    let tz = horon_agent_tool_types::active_timezone();
+    now.to_offset(tz.offset_at(now)).time()
 }
 
 /// The clock the status line shows, to the minute.
@@ -609,13 +609,7 @@ fn segment_entry_text(
     symbols: Symbols,
 ) -> (Cow<'static, str>, Option<usize>) {
     if id == SegmentId::Status && data.spinner.is_none() {
-        let word = match status_word(data) {
-            "disconnected" => Cow::Borrowed("disconnected"),
-            "requires_action" => Cow::Borrowed("requires_action"),
-            "running" => Cow::Borrowed("running"),
-            "idle" => Cow::Borrowed("idle"),
-            other => Cow::Owned(other.to_owned()),
-        };
+        let word = localized_status_word(status_word(data), data.language);
         return (word, None);
     }
     let text = match id {
@@ -653,9 +647,9 @@ fn segment_entry_text(
         },
         SegmentId::Status => match data.spinner {
             Some(glyph) => {
-                let word = status_word(data);
+                let word = localized_status_word(status_word(data), data.language);
                 let mut text = String::with_capacity(word.len() + 1 + glyph.len());
-                text.push_str(word);
+                text.push_str(&word);
                 text.push(' ');
                 text.push_str(glyph);
                 text
@@ -735,6 +729,17 @@ fn segment_separator(symbols: Symbols) -> &'static str {
 
 /// The separator used when a preset draws none of its own.
 const DEFAULT_SEPARATOR: &str = "·";
+
+fn localized_status_word(word: &str, lang: horon_agent_tool_types::Language) -> Cow<'static, str> {
+    use crate::i18n::{self, UiKey};
+    match word {
+        "disconnected" => Cow::Borrowed(i18n::ui(lang, UiKey::StatusDisconnected)),
+        "requires_action" => Cow::Borrowed("requires_action"),
+        "running" => Cow::Borrowed(i18n::ui(lang, UiKey::StatusRunning)),
+        "idle" => Cow::Borrowed(i18n::ui(lang, UiKey::StatusIdle)),
+        other => Cow::Owned(other.to_owned()),
+    }
+}
 
 /// What the turn is doing, in the vocabulary the status segment uses.
 fn status_word<'a>(data: &StatusData<'a>) -> &'a str {

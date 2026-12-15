@@ -20,7 +20,9 @@ const USER_INTERRUPT_SKIP: &str = "[Skipped: user interrupted]";
 /// Result text for a call skipped because the server is reloading.
 const RELOAD_SKIP: &str = "[Skipped - server reloading]";
 
+#[cfg(test)]
 use run::incomplete_turn_stop;
+use run::incomplete_turn_stop_for_lang;
 
 impl Agent {
     async fn run_turn_streaming_mpsc_inner(
@@ -1290,7 +1292,7 @@ impl Agent {
                 None
             };
 
-            if let Some((window, compacted_count, native_pre_tokens)) = openai_native_compaction.take() {
+            if let Some((window, source_len, native_pre_tokens)) = openai_native_compaction.take() {
                 // A compaction item that arrived mid-stream belongs to a
                 // response the provider never finished. Applying it would move
                 // the compacted boundary over that response, so the originals
@@ -1299,8 +1301,7 @@ impl Agent {
                     logging::warn(
                         "[OI] native compaction item arrived on an unfinished stream; keeping the compacted boundary unchanged",
                     );
-                } else {
-                    self.apply_openai_native_compaction_window(window, compacted_count)?;
+                } else if let Some(compacted_count) = self.apply_openai_native_compaction_window(window, source_len)? {
                     // Native OpenAI compaction is applied after the provider stream,
                     // so `messages_for_provider()` did not have an event to emit at
                     // the top of this iteration. Notify clients now, before any
@@ -1390,7 +1391,10 @@ impl Agent {
                     NoToolCallOutcome::Break => {
                         if saw_message_end
                             && !self.is_graceful_shutdown()
-                            && let Some(event) = incomplete_turn_stop(stop_reason.as_deref())
+                            && let Some(event) = incomplete_turn_stop_for_lang(
+                                stop_reason.as_deref(),
+                                crate::i18n::effective_language_for_session(&self.session.id),
+                            )
                         {
                             let _ = event_tx.send(event);
                         }

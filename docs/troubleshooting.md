@@ -8,7 +8,8 @@ Find the message or symptom, then follow the fix. Each row links to the page wit
 | --- | --- | --- |
 | `horon` prints a reason and exits `1` | Not a terminal, `HORON_NO_TUI` set, or no `horon-tui` beside the binary | Run in a terminal, unset the variable, or install the client ([install.md](install.md)) |
 | `terminal too small` | Less than 20×6 cells | Enlarge the window |
-| The status line says `disconnected` after an upgrade | The server restarted onto the new binary | Wait: the client reconnects to the same session for up to 90 seconds. If it stays disconnected, the daemon was stopped rather than reloaded; run `horon` again, and upgrade with `horon update` or `horon server reload --when-idle` |
+| The server still reports the previous version after `horon update` | Open clients, reconnecting sessions or unfinished work keep the current server running | Keep working. The server switches automatically once idle. Older servers use the new version on their next start. |
+| The status line says `disconnected` after a manual reload | The server restarted | The client retries for up to 90 seconds. If it stays disconnected, run `horon` again. To keep sessions connected during an upgrade, use `horon update` or `horon server reload --when-idle`. |
 | `horon --version` shows an unexpected number | Development builds number from git history | Compare `readlink <home>/builds/current/horon-agent` with the installed version folder |
 
 ## Model calls
@@ -51,4 +52,12 @@ Find the message or symptom, then follow the fix. Each row links to the page wit
 
 ## Gathering evidence
 
-`horon provider diagnose --check`, `horon config check`, `horon session inspect <id>`, `horon mcp list`, and the daemon log under `<home>/logs/`. A crash leaves a local bundle under `<home>/crashes/`.
+`horon provider diagnose --check`, `horon config check`, `horon session inspect <id>`, `horon mcp list`, and the daemon log under `<home>/logs/`.
+
+To fix a failure, start with the error log, `<home>/logs/errors/horon-agent-errors-<date>.log`. It holds only that day's `ERROR`, `CRASH` and `PANIC` lines:
+
+- An `ERROR` or `CRASH` line carries `[at <file>:<line>]`, the code that logged it. An error reported by a platform adapter has none.
+- A `PANIC` line gives the thread, the panic location and the redacted message. It is written even with `[features] crash_bundles = false`.
+- The file appears at the first error of a day. Files older than 7 days are removed when the agent next starts.
+
+A crash also leaves a local bundle under `<home>/crashes/`; its directory is named at the end of the `PANIC` line.

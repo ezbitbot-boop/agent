@@ -237,6 +237,7 @@ v1, stored sessions). Reasons and sources: `PHILOSOPHY.md`.
 |`docs/`|the agent-facing documentation, English only, flat topic pages; compiled into the agent binary and served at `horon://<page>` and by the `horon` tool|
 |`packages/sdk/typescript`, `packages/sdk/python`|the TypeScript and Python SDKs|
 |`packages/npm/horon`|the `@horon-ai/horon` launcher|
+|`packages/magpie-plugins`|magpie plugins (Bun, no dependencies); `agent-horon` puts Horon on magpie's Agents page and writes its `[providers.magpie-plugin]` profile|
 |`packages/docs-site`|the agent.horon.ai site, a Mintlify project, and the source of the developer reference: `reference/` (English), `ko/reference/` (Korean, same paths) and `images/reference/` are edited in place. Only `reference/philosophy`, `ko/reference/philosophy` and `reference/sdk/*` are generated, by `scripts/ci/sync_docs_site.py` from `PHILOSOPHY*.md` and the SDK and npm READMEs. Mintlify deploys only the `deploy/docs` branch, which `docs-site-deploy.yml` alone fast-forwards to `main` when the folder changed there (`packages/docs-site/README.md`)|
 |`scripts/ci`, `scripts/perf`, `scripts/release`, `scripts/install`, `scripts/npm`|gates, benchmarks, release, installer and packaging scripts|
 
@@ -266,6 +267,8 @@ Boundaries, each with the gate that enforces it:
 |Setting|Default|Other values|
 |---|---|---|
 |Tool profile (`--tool-profile`, `HORON_AGENT_TOOL_PROFILE`, `[tools] profile`)|`core`|`full`, `acp`, `minimal`/`lite`, `none`|
+|Language (`--language`, `HORON_AGENT_LANGUAGE`, `[display] language` or top-level `language`)|`auto` (OS locale, falling back to `en`)|`en`, `ko`, `jp`, `zh`, `es`. Normalize `ja` to `jp` and `cn` to `zh`|
+|Timezone (`--timezone` / `--tz`, `HORON_AGENT_TIMEZONE`, `[display] timezone` or top-level `timezone`)|`auto` (detects host OS timezone; falls back to `UTC`)|Any valid IANA timezone name (e.g. `Asia/Seoul`, `America/New_York`, `UTC`); explicit configuration always overrides OS detection, and stored/wire timestamps stay UTC|
 |`[acp] profile`|`standard`|`extended`, `full`|
 |`[tools] redo`|`true`|`false` removes the tool|
 |`[tools] edit_mode`|`hashline` (`edit` advertises anchored `ops`; `read` prints anchors by default)|`replace` (`old_string`/`new_string`); `HORON_AGENT_EDIT_MODE` overrides it for one process. With `edit_mode` unset, a legacy `hashline_edit = false`, `disabled = ["hashline_edit"]` or `load_mode` `off` selects `replace`. `edit` accepts both forms in either mode|
@@ -273,13 +276,13 @@ Boundaries, each with the gate that enforces it:
 |`[tools] ask_policy`|`recommended`|`error`|
 |`[tools] bash_pty`|`auto`|`off`, `always`|
 |`[tools] irc`, `checkpoint`|`true`|`false` removes the tool; `HORON_AGENT_IRC` overrides `irc` for one process|
-|`[irc] mailbox_cap`, `max_body_bytes`, `wait_max_secs`, `broadcast_concurrency`|`100`, `65536`, `300`, `16`|any value ≥ 1|
+|`[irc] mailbox_cap`, `max_body_bytes`, `wait_max_secs`, `broadcast_concurrency`, `external_policy`, `consent_timeout_secs`, `peer_rate_limit`, `peer_rate_window_secs`, `external_wake_budget`, `external_wake_window_secs`, `max_auto_turns`|`100`, `65536`, `300`, `16`, `ask`, `60`, `30`, `60`, `20`, `600`, `8`|`external_policy`: `ask`, `allow`, `deny`, `confirm`; numeric values ≥ 1|
 |`[tools] eval`|`true`|`false` removes the tool; a cell needs Python 3.10 or later on PATH and asks for approval exactly like `bash`|
 |`[features] crash_bundles`|`true`|`false`|
 |`[features] turn_recovery`|`conservative`|`aggressive`, `off`|
 |`[features] foreign_rules`, `stream_rules`, `repeat_guard`|`false`|`true`|
 |`[features] effort_keywords`|`true`|`false`|
-|`[agents] swarm_delegation`|`auto` (workload-based automatic `swarm` delegation in root sessions outside `/effort swarm*`)|`eager`, `off`; `HORON_AGENT_SWARM_DELEGATION` overrides it for one process|
+|`[agents] swarm_delegation`|`auto` (suggests `task` in root sessions without changing tool access)|`eager`, `off`; `HORON_AGENT_SWARM_DELEGATION` overrides it for one process|
 |`[prewalk] enabled`|`false`|`true`, which then requires `into` (a model id or `role:<name>`) that passes config validation|
 |`[storage] sync`|`full`|`fast`; `HORON_AGENT_STORAGE_SYNC` overrides it for one process, and an unknown value falls back to `full` with one warning|
 |`[features] pricing_refresh`|`false`|`true`; `HORON_AGENT_PRICING_REFRESH=1` or `0` overrides it for one process|
@@ -479,7 +482,7 @@ change by its files: a pull request against its base, and a first-attempt push
 to `dev` against the head of the last successful `dev` push run of the same
 workflow (two-dot diff).
 
-- **Documentation only** (`README`, `PHILOSOPHY*.md`, `docs/`, `AGENTS.md`,
+- **Documentation only** (`README`, `PHILOSOPHY*.md`, `docs/`, `AGENTS*.md`,
   templates, `packages/docs-site/`; `docs_only=true`): runs `Documentation
   Checks` (links, UTF-8, English/Korean pairs, install claim table
   consistency), `Documentation Corpus Test` (`docs/` is compiled into the
@@ -653,7 +656,7 @@ same pull request, not in a follow-up. A change is not done while a document
 still states the old behaviour. To find the pages:
 
 1. Search for every changed file path, symbol, CLI flag, config key and
-   default: `rg -n '<path-or-name>' README.md README.ko.md AGENTS.md docs/ packages/docs-site/`.
+   default: `rg -n '<path-or-name>' README.md README.ko.md AGENTS.md AGENTS.ko.md docs/ packages/docs-site/`.
    A page that names it describes it.
 2. Check the area table below for pages that describe the behaviour without
    naming the file.
@@ -668,7 +671,7 @@ still states the old behaviour. To find the pages:
 |`src/cli/tui_handoff.rs`, `crates/tui/`|`packages/docs-site/reference/runtime/tui.mdx`, `packages/docs-site/images/reference/diagram/02-run-modes.svg`|
 |`src/cli/acp/`, `src/cli/acp.rs`|`packages/docs-site/reference/protocol/acp.mdx`, `packages/docs-site/images/reference/diagram/05-acp-negotiation.svg`|
 |`src/cli/rpc/`|`packages/docs-site/reference/protocol/rpc.mdx`|
-|`crates/harness-api*`, `crates/agent-sdk`, `packages/sdk/`, `src/cli/api_credentials.rs`, `crates/base/src/harness_api.rs`, `crates/config-types/src/harness_api.rs`|`packages/docs-site/reference/protocol/harness-api.mdx`|
+|`crates/harness-api*`, `crates/agent-sdk`, `packages/sdk/`, `src/cli/api_credentials.rs`, `crates/base/src/harness_api.rs`, `crates/config-types/src/harness_api.rs`|`docs/harness-api.md`, `packages/docs-site/reference/protocol/harness-api.mdx`, `packages/docs-site/sdk-typescript.mdx`, `packages/docs-site/sdk-python.mdx`|
 |`crates/app-core/src/server/`|`packages/docs-site/reference/architecture/server.mdx`, `packages/docs-site/reference/runtime/turns.mdx`, `packages/docs-site/images/reference/diagram/03-turn-lifecycle.svg`|
 |`crates/base/src/hosting.rs`, `crates/config-types/src/hosting.rs`, `crates/app-core/src/server/hosted_tenant.rs`, `crates/agent-sdk/src/launch_hosted.rs`, `scripts/hosting/`|`packages/docs-site/reference/architecture/hosting.mdx`|
 |`crates/session-store/`, `crates/storage/`, `[storage] sync`|`packages/docs-site/reference/protocol/session-store.mdx`, `packages/docs-site/reference/architecture/crates.mdx`, `packages/docs-site/images/reference/diagram/06-session-storage.svg`|
@@ -676,13 +679,15 @@ still states the old behaviour. To find the pages:
 |`crates/extension-*`, `crates/base/src/packages/`, `crates/app-core/src/extensions/`, `src/cli/packages.rs`|`packages/docs-site/reference/runtime/packages.mdx`, "What this build is" above|
 |`crates/base/src/memory*`, `crates/memory-types/`, `horon memory migrate`, `horon volume`, `src/cli/volume.rs`|`packages/docs-site/reference/runtime/memory.mdx`, `packages/docs-site/reference/runtime/tools.mdx`, `packages/docs-site/reference/architecture/crates.mdx`, `packages/docs-site/reference/architecture/hosting.mdx`|
 |`crates/provider-*`, `crates/base/src/provider*`, `crates/config-types/`|`packages/docs-site/reference/provider/model.mdx`, `packages/docs-site/images/reference/diagram/04-provider-wires.svg`, "What this build is" above|
+|`crates/tool-types/src/language.rs`, `crates/app-core/src/i18n.rs`, `crates/app-core/src/timezone.rs`, `crates/base/src/effective_settings.rs`, `[display]`|`docs/configuration.md`, `packages/docs-site/reference/protocol/harness-api.mdx`, `packages/docs-site/configuration.mdx`, `packages/docs-site/cli.mdx`, `packages/docs-site/reference/runtime/prompt.mdx`, `packages/docs-site/reference/runtime/tui.mdx`|
 |`crates/irc-core/`, `crates/app-core/src/server/irc/`|`packages/docs-site/reference/runtime/irc.mdx`|
-|`crates/plan/`, `crates/swarm-core/`|`packages/docs-site/reference/runtime/swarm-task-graph.mdx`|
+|`crates/app-core/src/agent/swarm_delegation.rs`, `crates/app-core/src/tool/task.rs`, `crates/app-core/src/tool/task/`, `crates/plan/`, `crates/swarm-core/`|`docs/swarm.md`, `packages/docs-site/tools.mdx`, `packages/docs-site/reference/runtime/prompt.mdx`, `packages/docs-site/reference/runtime/swarm-task-graph.mdx`|
 |approval, workspace trust, crash bundles, `scripts/ci/check_security.sh`|`packages/docs-site/reference/safety/safety.mdx`, `packages/docs-site/reference/safety/security.mdx`|
 |`crates/platform*`, a crate added, removed or renamed in `Cargo.toml`|`packages/docs-site/reference/architecture/crates.mdx`, "Repository layout" above, `packages/docs-site/images/reference/diagram/01-system-overview.svg`|
 |`.github/workflows/`, `scripts/ci/classify_changes.py`, `scripts/release/`|"CI gates by change type" and "Release and branch sync" above, `packages/docs-site/reference/release/`, `packages/docs-site/images/reference/diagram/08-branch-release-flow.svg`|
 |`scripts/perf/`, `benchmark*.yml`, `scripts/perf/structural_budget.json`|`packages/docs-site/reference/performance/benchmark.mdx`, `packages/docs-site/reference/performance/memory.mdx`|
 |`packages/npm/`, `publish-*.yml`|`packages/docs-site/reference/release/npm.mdx`, `packages/docs-site/reference/release/install.mdx`|
+|`packages/magpie-plugins/`, `magpie-plugin-mirror.yml`|its `README.md` files, `packages/docs-site/reference/provider/integrations.mdx`, `docs/providers.md`|
 |a value in "Configuration that must keep its default"|that table and the page that documents the setting|
 
 Each area also has an agent-facing page in `docs/` (the index in

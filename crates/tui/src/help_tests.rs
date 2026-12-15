@@ -179,6 +179,9 @@ fn the_key_list_is_the_map_in_force() {
         "shift+down",
         "ctrl+end",
         "ctrl+o",
+        "ctrl+q",
+        "ctrl+enter",
+        "alt+up",
     ] {
         assert!(
             rows.iter().any(|row| row.left.split(", ").any(|part| part == key)),
@@ -187,9 +190,19 @@ fn the_key_list_is_the_map_in_force() {
     }
     let interrupt = rows
         .iter()
-        .find(|row| row.right == "interrupt the running turn, or send queued messages into it")
+        .find(|row| row.right == "stop the running turn; queued messages go back to the editor")
         .expect("the interrupt row");
     assert_eq!(interrupt.left, "esc");
+    let follow_up = rows
+        .iter()
+        .find(|row| row.right == "queue the draft for when the running turn ends")
+        .expect("the follow-up row");
+    assert_eq!(follow_up.left, "ctrl+q, ctrl+enter");
+    let dequeue = rows
+        .iter()
+        .find(|row| row.right == "take the newest queued message back into the editor")
+        .expect("the dequeue row");
+    assert_eq!(dequeue.left, "alt+up");
 }
 
 #[test]
@@ -198,13 +211,13 @@ fn a_remapped_key_is_the_one_the_listing_shows() {
     let rows = help::key_rows(&bindings);
     let interrupt = rows
         .iter()
-        .find(|row| row.right == "interrupt the running turn, or send queued messages into it")
+        .find(|row| row.right == "stop the running turn; queued messages go back to the editor")
         .expect("the interrupt row");
     assert_eq!(interrupt.left, "ctrl+x");
     assert!(
         !rows
             .iter()
-            .any(|row| row.left == "esc" && row.right.contains("interrupt")),
+            .any(|row| row.left == "esc" && row.right.contains("stop the running turn")),
         "the old key survived the remap: {rows:?}"
     );
     // The key it moved off is still listed for the action that keeps it.
@@ -347,6 +360,7 @@ fn a_notice_keeps_its_hanging_indent() {
         markdown: true,
         visual_blocks: true,
         charts: true,
+        language: horon_agent_tool_types::Language::En,
     };
     let text = "the transcript pane draws the newest rows first and stops when it fills";
     let rows: Vec<String> = wrap::wrap_rows(item_lines::lines(&Item::Notice(text.to_string()), &look, None), 40)
@@ -747,6 +761,7 @@ fn listing_rows(line: &str, width: u16) -> Vec<String> {
         markdown: false,
         visual_blocks: true,
         charts: true,
+        language: horon_agent_tool_types::Language::En,
     };
     wrap::wrap_rows(item_lines::lines(&Item::Notice(line.to_string()), &look, None), width)
         .iter()

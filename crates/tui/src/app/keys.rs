@@ -87,10 +87,12 @@ impl App {
             return self.side_key(key);
         }
         // A report panel owns every key too; closing it reveals the
-        // conversation as it was.
+        // conversation as it was, and its copy keys queue a copy like any other.
         if let Some(info) = self.info.as_mut() {
-            if info.on_key(key) == crate::overlays::info::Outcome::Closed {
-                self.info = None;
+            match info.on_key(key) {
+                crate::overlays::info::Outcome::Closed => self.info = None,
+                crate::overlays::info::Outcome::Copy { label, text } => self.request_copy(label, text),
+                crate::overlays::info::Outcome::Handled => {}
             }
             return None;
         }
@@ -119,8 +121,27 @@ impl App {
                 Outcome::Handled => self.overlay = Some(overlay),
                 Outcome::Closed => self.pending_change = None,
                 Outcome::Change(change) => {
+                    if change.id == "language"
+                        && let crate::settings::SettingValue::Str(ref code) = change.value
+                    {
+                        self.pending_language_sync = Some(code.clone());
+                    }
+                    let sync_action = if change.id == "timezone"
+                        && let crate::settings::SettingValue::Str(raw) = &change.value
+                    {
+                        if let Ok(parsed) = horon_agent_tool_types::TimezoneSetting::parse_strict(raw) {
+                            horon_agent_tool_types::set_active_timezone_setting(Some(parsed));
+                        }
+                        (!self.disconnected).then(|| Action::Runtime {
+                            command: horon_agent_sdk::RuntimeCommand::Timezone,
+                            arguments: vec![raw.clone()],
+                        })
+                    } else {
+                        None
+                    };
                     self.pending_change = Some(change);
                     self.overlay = Some(overlay);
+                    return sync_action;
                 }
                 // A daemon-owned value is not written by this client: it asks the
                 // daemon to change it, and the row shows the choice until a
@@ -301,15 +322,15 @@ impl App {
                     self.input.newline();
                     return None;
                 }
-                // The blocks the draft carries are written into the line: the
-                // skill as its address and each image as its marker.
-                let text = if self.attachments.is_empty() {
-                    typed
-                } else {
-                    self.attachments.compose(&typed)
-                };
+                // The blocks the draft carries are written into the line: every
+                // skill address moves to its start and each image becomes its
+                // marker.
+                let text = self.compose_draft(typed);
+                // An empty `enter` during a turn with something queued stops the
+                // turn and delivers the queue now, as oh-my-pi's does; with
+                // nothing queued it does nothing.
                 if text.trim().is_empty() {
-                    return None;
+                    return self.deliver_queue_now();
                 }
                 // The draft is remembered before it is resolved: a slash line
                 // that turns out to be an error is still a line the user typed.
@@ -341,14 +362,25 @@ impl App {
             }
             Some(keys::ids::APP_INTERRUPT) => {
                 // `esc` interrupts and never leaves: a stray key on an idle
-                // client must not end the session. A queued message is what the
-                // turn can still take, so it goes into the running turn instead
-                // of the turn being stopped; with nothing queued it cancels.
+                // client must not end the session. Anything queued comes back
+                // to the editor before the turn stops, so nothing typed is lost
+                // with it (`app::steering`).
                 if self.pending_turn {
-                    return self.steer_turn();
+                    return self.interrupt_turn();
                 }
                 return None;
             }
+            Some(keys::ids::APP_FOLLOW_UP) => {
+                let typed = self.input.take();
+                let text = self.compose_draft(typed);
+                if text.trim().is_empty() {
+                    return None;
+                }
+                self.history.record(&text);
+                self.path_cycle = None;
+                return self.submit_follow_up(&text);
+            }
+            Some(keys::ids::APP_DEQUEUE) => return self.dequeue(),
             Some(keys::ids::APP_QUIT) => {
                 // `ctrl+d` on this key answers the draft before the session:
                 // with text in front of it, the cursor eats the character it
@@ -430,9 +462,14 @@ impl App {
             // with the entry the walk started from.
             Some(keys::ids::EDITOR_BACKSPACE) => {
                 self.history.reset();
-                // At the start of the draft the key takes the last block off
-                // instead: the blocks sit before the first character.
+                // At the start of the draft the key takes the last image block
+                // off instead: those blocks sit before the first character. A
+                // skill block sits in the text, and the caret right after one
+                // takes the whole address off.
                 if self.input.cursor() == 0 && self.attachments.pop() {
+                    return None;
+                }
+                if self.remove_skill_before_caret() {
                     return None;
                 }
                 self.input.backspace();
@@ -622,7 +659,8 @@ impl App {
     /// that makes the terminal report it, and the settings screen covers the
     /// pane the wheel would move. A left click in the draft places the caret at
     /// the cell it covered on the last frame; a click elsewhere on screen has
-    /// nothing to mean.
+    /// nothing to mean. The `/session` panel takes the wheel and the left
+    /// button itself while it is open, so a drag selects its report.
     pub fn on_mouse(&mut self, mouse: MouseEvent) {
         if self.input_blocked {
             return;
@@ -633,6 +671,9 @@ impl App {
             match mouse.kind {
                 MouseEventKind::ScrollUp => info.scroll_up(1),
                 MouseEventKind::ScrollDown => info.scroll_down(1),
+                MouseEventKind::Down(MouseButton::Left) => info.press(mouse.column, mouse.row),
+                MouseEventKind::Drag(MouseButton::Left) => info.drag(mouse.column, mouse.row),
+                MouseEventKind::Up(MouseButton::Left) => info.release(),
                 _ => {}
             }
             return;

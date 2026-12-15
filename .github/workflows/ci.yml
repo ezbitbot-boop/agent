@@ -373,7 +373,7 @@ jobs:
             esac
           done
           sdk="$(cargo tree --locked -p horon-agent-extension-sdk -e normal,build,dev --prefix none)"
-          if printf '%s\n' "$sdk" | grep -Eq '^(horon-agent-(app-core|base)|horon-tui) v'; then
+          if grep -Eq '^(horon-agent-(app-core|base)|horon-tui) v' <<< "$sdk"; then
             echo "::error::the author SDK reaches the agent runtime"
             exit 1
           fi
@@ -961,11 +961,11 @@ jobs:
         # The bare command's handoff decision is the only thing that sends a
         # terminal launch into `horon-tui`, and no other step runs `horon-agent`
         # lib tests at all, so a filter that matched nothing would look green.
-        # `--min-passed 1` fails the step when the filter selects no test.
+        # `--min-passed 2` fails the step when the filter selects no test.
         run: |
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent \
-            --timeout 600 --min-passed 1 \
+            --timeout 600 --min-passed 2 \
             -- tui_handoff --nocapture
 
       - name: Run CLI args cohort
@@ -973,8 +973,16 @@ jobs:
         run: |
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent \
-            --timeout 600 --min-passed 29 \
+            --timeout 600 --min-passed 30 \
             -- cli::args::tests:: --nocapture
+
+      - name: Run CLI config cohort
+        shell: bash
+        run: |
+          python3 scripts/ci/run_lib_tests.py \
+            --artifacts "$TEST_ARTIFACTS" --package horon-agent \
+            --timeout 600 --min-passed 1 \
+            -- cli::commands::config_cli::tests:: --nocapture
 
       - name: Run CLI continue cohort
         shell: bash
@@ -1044,6 +1052,13 @@ jobs:
             --timeout 600 --min-passed 1 \
             -- cli::startup::provider_status::tests:: --nocapture
 
+      - name: Run CLI setup cohort
+        shell: bash
+        run: |
+          python3 scripts/ci/run_lib_tests.py \
+            --artifacts "$TEST_ARTIFACTS" --package horon-agent \
+            --timeout 600 --min-passed 8 \
+            -- cli::startup::setup::tests:: --nocapture
       - name: Run CLI provider failover preview cohort
         shell: bash
         run: |
@@ -1167,14 +1182,12 @@ jobs:
 
       - name: Run deferred reload cohort
         shell: bash
-        # `server::reload_when_idle` holds the reload an update asks for until
-        # no session is running a turn. Its four cases: the wait itself, an idle
-        # gap shorter than the settle window, the longest-wait bound, and an
-        # idle daemon that reloads at once.
+        # Check running turns, late connections, unattended sessions,
+        # long-running jobs and repeated updates before daemon replacement.
         run: |
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
-            --timeout 600 --min-passed 4 \
+            --timeout 600 --min-passed 6 \
             -- server::reload_when_idle --nocapture
 
       - name: Run session MCP cohort
@@ -1234,6 +1247,14 @@ jobs:
             --timeout 600 --min-passed 3 \
             -- cli::hot_exec::tests:: --nocapture
 
+      - name: Run initial session title tests
+        shell: bash
+        run: |
+          python3 scripts/ci/run_lib_tests.py \
+            --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
+            --timeout 600 --min-passed 3 \
+            -- server::client_actions::tests::initial_title_tests:: --test-threads=1
+
       - name: Run session forget cleanup cohort
         shell: bash
         run: |
@@ -1260,6 +1281,10 @@ jobs:
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
             --timeout 600 --min-passed 1 \
             -- irc --nocapture
+          python3 scripts/ci/run_lib_tests.py \
+            --artifacts "$TEST_ARTIFACTS" --package horon-agent-harness-api-server \
+            --timeout 600 --min-passed 2 \
+            -- irc_notice::tests:: --nocapture
 
       - name: Cache MiniLM embedding model (Linux only)
         if: ${{ runner.os == 'Linux' && (steps.impact.outputs.scoped != 'true' || contains(format(',{0},', steps.impact.outputs.scoped_packages_csv), ',horon-agent-embedding,')) }}
@@ -1530,7 +1555,7 @@ jobs:
         run: |
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-tool-types \
-            --timeout 600 --min-passed 14
+            --timeout 600 --min-passed 24
           python3 scripts/ci/run_lib_tests.py \
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
             --timeout 600 --min-passed 21 \
@@ -1547,6 +1572,10 @@ jobs:
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
             --timeout 600 --min-passed 1 \
             -- agent::prompting::run_prompt::tests:: --nocapture
+          python3 scripts/ci/run_lib_tests.py \
+            --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
+            --timeout 600 --min-passed 4 \
+            -- i18n::tests:: --nocapture
 
       - name: Verify Python eval host
         shell: bash
@@ -2276,6 +2305,10 @@ jobs:
             --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
             --timeout 600 --min-passed 1 \
             -- agent::repl::tests:: --nocapture
+          python3 scripts/ci/run_lib_tests.py \
+            --artifacts "$TEST_ARTIFACTS" --package horon-agent-app-core \
+            --timeout 600 --min-passed 7 \
+            -- timezone --nocapture
 
       - name: Run integration contracts
         shell: bash
@@ -2787,6 +2820,12 @@ jobs:
       - name: Typecheck, build, and test
         run: bun run check
         working-directory: packages/sdk/typescript
+
+      # The magpie plugins under packages/magpie-plugins have no dependencies
+      # and no lockfile; Bun runs their tests as they are.
+      - name: Magpie plugins
+        run: bun test
+        working-directory: packages/magpie-plugins
 
       # `npm run check` proves the source compiles; it says nothing about what
       # a consumer actually receives. The published tarball is a separate

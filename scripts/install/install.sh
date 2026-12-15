@@ -741,23 +741,12 @@ if [ "$OS" = "Darwin" ]; then
   xattr -d com.apple.quarantine "$launcher_path" 2>/dev/null || true
 fi
 
-# Retire any background server still running the old binary so the freshly
-# installed version is picked up without the user having to kill a daemon by
-# hand (issue #291). We use the graceful `server reload` path, which hands live
-# headless/swarm sessions to a newly-exec'd server instead of dropping them, and
-# only reloads when the running server is genuinely older than what we just
-# installed (so a newer/dev daemon is never downgraded). This is best-effort:
-# it must never fail the install, and it is skipped when no server is running.
+# A failed or unsupported idle reload must leave live sessions alone.
 if [ "${HORON_AGENT_SKIP_SERVER_RELOAD:-}" != "1" ]; then
   reload_bin="$launcher_path"
   [ -x "$reload_bin" ] || reload_bin="$builds_dir/current/$bin_name"
   if [ -x "$reload_bin" ]; then
-    # `--when-idle` lets running turns finish before the handoff; a release
-    # that predates the flag refuses it and takes the plain reload instead.
-    if "$reload_bin" server reload --when-idle </dev/null >/dev/null 2>&1 \
-      || "$reload_bin" server reload </dev/null >/dev/null 2>&1; then
-      info "Reloaded the running horon-agent server onto $VERSION (if one was active)."
-    fi
+    "$reload_bin" server reload --when-disconnected </dev/null 2>/dev/null || true
   fi
 fi
 
@@ -910,5 +899,27 @@ else
     echo ""
     echo "  Future terminal sessions will have horon-agent on PATH automatically."
   fi
+fi
+
+# A first install on a terminal runs `horon setup`, which checks what Horon
+# needs (the interactive client, a model provider, git, Python 3.10+, the Linux
+# clipboard reader) and offers to install the missing packages. Its prompts read
+# /dev/tty because `curl | bash` gives this script a pipe on stdin. An update,
+# a home that was already set up, a pipe on stdout, CI, Git Bash on Windows (the
+# native binary does not read the mintty terminal) and HORON_NO_SETUP=1 only
+# print the hint.
+data_home="${HORON_HOME:-$HOME/.horon}"
+setup_hint="Run 'horon setup' to check and install what Horon needs (git, Python 3.10+, a model provider)."
+if [ -n "$EXISTING" ] || [ -e "$data_home/setup.json" ]; then
+  :
+elif [ -n "${HORON_NO_SETUP:-}" ] || [ -n "${CI:-}" ] || [ "$IS_WINDOWS" = true ]; then
+  info "$setup_hint"
+elif [ -t 1 ] && { : </dev/tty; } 2>/dev/null; then
+  echo ""
+  info "Running 'horon setup' (set HORON_NO_SETUP=1 to skip it next time)..."
+  "$launcher_path" setup </dev/tty \
+    || warn "horon setup did not finish; run 'horon setup' again any time"
+else
+  info "$setup_hint"
 fi
 

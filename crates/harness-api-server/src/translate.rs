@@ -13,6 +13,7 @@ mod runtime_identity;
 mod search_artifacts;
 mod session_delete;
 mod session_fork;
+mod session_title;
 mod simple_kind;
 mod support;
 mod todo;
@@ -70,6 +71,7 @@ const REQUIRES_ATTACH: &[&str] = &[
     "set_reasoning_effort",
     "compact",
     "rename_session",
+    "set_initial_title",
     "set_session_saved",
     "get_effective_settings",
     "get_runtime_info",
@@ -280,6 +282,8 @@ impl ArchiveState {
 #[derive(Debug, Default, Deserialize)]
 struct PersistedSessionMetadata {
     #[serde(default)]
+    has_parent: bool,
+    #[serde(default)]
     working_dir: Option<String>,
     /// Generated or imported title.
     #[serde(default)]
@@ -325,6 +329,7 @@ impl PersistedSessionMetadata {
 #[derive(Clone, Debug)]
 struct RecentSessionIndexEntry {
     session_id: String,
+    has_parent: bool,
     working_dir: Option<String>,
     generated_title: Option<String>,
     custom_title: Option<String>,
@@ -339,6 +344,7 @@ struct RecentSessionIndexEntry {
 impl From<&RecentSessionIndexEntry> for PersistedSessionMetadata {
     fn from(entry: &RecentSessionIndexEntry) -> Self {
         Self {
+            has_parent: entry.has_parent,
             working_dir: entry.working_dir.clone(),
             title: entry.generated_title.clone(),
             custom_title: entry.custom_title.clone(),
@@ -876,6 +882,7 @@ impl BridgeState {
                             )
                     })
                     .map(|session_id| SessionInfo {
+                        has_parent: metadata.get(&session_id).is_some_and(|value| value.has_parent),
                         user_connected: self.user_connected_sessions.contains(&session_id),
                         edit_stats: None,
                         parent_session_id: None,
@@ -1166,17 +1173,7 @@ impl BridgeState {
                 self.pending_simple.push((id, api_id, SimpleKind::Compact));
                 vec![Outbound::Legacy(compact_handoff::request(id, request))]
             }
-            "rename_session" => {
-                let id = self.legacy_id();
-                self.pending_simple.push((id, api_id, SimpleKind::Ok));
-                let mut rename = json!({"type": "rename_session", "id": id});
-                // An absent title clears it and restores the generated one, so
-                // null and "" must stay distinguishable on the wire.
-                if let Some(title) = request["title"].as_str() {
-                    rename["title"] = json!(title);
-                }
-                vec![Outbound::Legacy(rename)]
-            }
+            "rename_session" | "set_initial_title" => self.translate_title(api_id, request),
             "set_session_saved" => {
                 let id = self.legacy_id();
                 self.pending_simple.push((id, api_id, SimpleKind::Ok));
@@ -1795,6 +1792,7 @@ impl BridgeState {
                         api_id,
                         ApiEvent::Attached {
                             session: SessionInfo {
+                                has_parent: metadata.as_ref().is_some_and(|value| value.has_parent),
                                 user_connected: self.user_connected_sessions.contains(&session_id),
                                 edit_stats: None,
                                 parent_session_id: None,
@@ -2072,6 +2070,7 @@ impl BridgeState {
                     api_id,
                     ApiEvent::SessionForked {
                         session: SessionInfo {
+                            has_parent: true,
                             user_connected: self.user_connected_sessions.contains(&session_id),
                             edit_stats: None,
                             parent_session_id: None,
@@ -2615,9 +2614,10 @@ impl BridgeState {
                     client_ids,
                     point: event["point"].as_str().unwrap_or("").to_string(),
                     tools_skipped: event["tools_skipped"].as_u64().map(|n| n as u32),
-                    notice: (event["point"].as_str() == Some("native_tool_retry"))
-                        .then(|| event["content"].as_str().map(str::to_string))
-                        .flatten(),
+                    notice: crate::irc_notice::format_soft_interrupt_notice(
+                        event["point"].as_str(),
+                        event["content"].as_str(),
+                    ),
                     display_role: event["display_role"].as_str().map(str::to_string),
                 }));
                 frames
@@ -2911,6 +2911,7 @@ impl BridgeState {
             Vec::new()
         };
         Some(PersistedSessionMetadata {
+            has_parent: Self::metadata_string(&head, "parent_id", false).is_some(),
             title: Self::metadata_string(&head, "title", false),
             custom_title: Self::metadata_string(&tail, "custom_title", true)
                 .or_else(|| Self::metadata_string(&head, "custom_title", true)),
@@ -3149,6 +3150,7 @@ impl BridgeState {
                 };
                 RecentSessionIndexEntry {
                     session_id: id.to_owned(),
+                    has_parent: row.has_parent,
                     working_dir: row.working_dir,
                     generated_title: row.generated_title,
                     custom_title: row.custom_title,

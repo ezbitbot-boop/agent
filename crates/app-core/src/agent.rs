@@ -577,6 +577,16 @@ impl Agent {
         let core_listed = default_core_profile && tool_config.toolbox_reachable();
         let allowed_tools = consult::narrow(tool_config, &session, allowed_tools, core_listed);
         let mut load_tiers = tool_config.load_tiers(allowed_tools.as_ref(), core_listed);
+        // An isolated task has no toolbox to dispatch a discoverable IRC tool.
+        // Keep the granted direct call usable even with a discoverable override.
+        if session.parent_id.is_some()
+            && allowed_tools.as_ref().is_some_and(|tools| {
+                tools.contains(crate::config::IRC_TOOL) && !tools.contains(crate::config::TOOLBOX_TOOL)
+            })
+            && load_tiers.tier(crate::config::IRC_TOOL) == crate::config::LoadMode::Discoverable
+        {
+            load_tiers.force_essential(crate::config::IRC_TOOL);
+        }
         // `eval` earns an eager slot only where a cell can start: its schema is
         // worth the cached-prefix bytes when a Python interpreter is on PATH and
         // is dead weight when none is. An explicit `[tools.load_mode] eval`
@@ -642,7 +652,8 @@ impl Agent {
         let static_prompt_sources = crate::prompt::StaticPromptSources::load(working_dir);
         let initial_provider_model = provider.model();
         let registration = consult::register(&session, &allowed_tools, &disabled_tools);
-        crate::tool::bind_task_parent(&session, &provider, false);
+        let soft_interrupt_queue = SoftInterruptQueue::new();
+        crate::tool::bind_task_parent(&session, &provider, false, &soft_interrupt_queue);
         let secret_vault_registration = crate::secrets::register_session_vault(&session.id);
         // Dispatch reads the same frozen tier snapshot as the tool list.
         crate::tool::register_session_load_tiers(&session.id, load_tiers.clone());
@@ -677,7 +688,7 @@ impl Agent {
             tool_call_ids: HashSet::new(),
             tool_result_ids: HashSet::new(),
             tool_output_scan_index: 0,
-            soft_interrupt_queue: SoftInterruptQueue::new(),
+            soft_interrupt_queue,
             background_tool_signal: InterruptSignal::new(),
             graceful_shutdown: InterruptSignal::new(),
             cache_tracker: CacheTracker::new(),
@@ -1164,107 +1175,6 @@ impl Agent {
                 manager.restore_persisted_stored_state_with(&state, self.session.active_context());
             }
         }
-    }
-
-    /// Apply a provider-native compaction window to the session.
-    ///
-    /// The window is the canonical next context window: the compaction item
-    /// plus every item the provider retained, in order. It is stored whole and
-    /// bound to the route that produced it.
-    ///
-    /// A window that cannot be replayed is *not* applied. Recording a boundary
-    /// over a payload the next request cannot send would hide the originals
-    /// from the summarizer while replaying a substitute, so the transcript keeps
-    /// its previous boundary and the originals stay available.
-    fn apply_openai_native_compaction_window(
-        &mut self,
-        window: Vec<serde_json::Value>,
-        compacted_count: usize,
-    ) -> Result<()> {
-        self.capture_compaction_route();
-        let Some(encrypted_content) = window.iter().find_map(|item| {
-            (item.get("type").and_then(|value| value.as_str()) == Some("compaction"))
-                .then(|| item.get("encrypted_content").and_then(|value| value.as_str()))
-                .flatten()
-                .map(str::to_owned)
-        }) else {
-            logging::warn(
-                "[OI] native compaction window has no compaction item; leaving the compacted boundary unchanged",
-            );
-            return Ok(());
-        };
-        if !crate::provider::openai_request::openai_encrypted_content_is_sendable(&encrypted_content) {
-            logging::warn(&format!(
-                "Discarding oversized [OI] native compaction window before persist ({} chars); leaving the compacted boundary unchanged",
-                encrypted_content.len(),
-            ));
-            crate::runtime_memory_log::emit_event(
-                crate::runtime_memory_log::RuntimeMemoryLogEvent::new(
-                    "native_compaction_window_rejected",
-                    "openai_encrypted_content_too_large",
-                )
-                .with_session_id(self.session.id.clone())
-                .force_attribution(),
-            );
-            return Ok(());
-        }
-        if window
-            .iter()
-            .any(|item| !item.is_object() || item.get("type").and_then(|value| value.as_str()).is_none())
-        {
-            logging::warn(
-                "[OI] native compaction window has an item that cannot be replayed; leaving the compacted boundary unchanged",
-            );
-            return Ok(());
-        }
-
-        let state = crate::session::StoredCompactionState {
-            summary_text: String::new(),
-            openai_encrypted_content: Some(encrypted_content),
-            native_window: window,
-            native_route: Some(crate::session::StoredNativeRoute {
-                provider: self.provider.name().to_string(),
-                model: self.provider.model(),
-                route: self.session.route_api_method.clone(),
-            }),
-            covers_up_to_turn: compacted_count,
-            original_turn_count: compacted_count,
-            compacted_count: compacted_count + self.session.active_history_offset(),
-            structured: None,
-        };
-
-        self.session.compaction = Some(state.clone());
-        let compaction = self.registry.compaction();
-        if let Ok(mut manager) = compaction.try_write() {
-            manager.set_budget(self.provider.context_window());
-            manager.observe_route_identity_with_route(
-                self.provider.name(),
-                &self.provider.model(),
-                self.session.route_api_method.as_deref(),
-            );
-            manager.restore_persisted_stored_state_with(
-                &self.session.compaction_for_active_context().unwrap_or(state.clone()),
-                self.session.active_context(),
-            );
-        }
-
-        self.cache_tracker.reset();
-        self.kv_cache_monitor.reset();
-        self.locked_tools = None;
-        self.mcp_late_register_resolved = false;
-        self.provider_session_id = None;
-        self.session.provider_session_id = None;
-        self.save_session()?;
-        self.seed_compaction_from_session();
-        crate::runtime_memory_log::emit_event(
-            crate::runtime_memory_log::RuntimeMemoryLogEvent::new(
-                "native_compaction_applied",
-                "provider_native_compaction_persisted",
-            )
-            .with_session_id(self.session.id.clone())
-            .force_attribution(),
-        );
-        Ok(())
     }
 
     /// The turn's single owned provider-facing request snapshot.

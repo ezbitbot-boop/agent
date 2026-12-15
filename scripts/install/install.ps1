@@ -27,6 +27,9 @@
     Install Alacritty through winget when it is not already available.
 .PARAMETER SkipAlacrittySetup
     Deprecated compatibility switch. Alacritty setup is opt-in by default.
+.PARAMETER NoSetup
+    Do not run `horon setup` after a first install; only print the hint.
+    HORON_NO_SETUP=1 does the same.
 #>
 param(
     [string]$InstallDir,
@@ -36,7 +39,8 @@ param(
     [string]$ReleaseAssetsDir,
     [switch]$BuildFromSource,
     [switch]$ConfigureAlacritty,
-    [switch]$SkipAlacrittySetup
+    [switch]$SkipAlacrittySetup,
+    [switch]$NoSetup
 )
 
 $ErrorActionPreference = 'Stop'
@@ -827,6 +831,8 @@ $LauncherPath = Join-Path $InstallDir "horon-agent.exe"
 $Existing = ""
 if (Test-Path $LauncherPath) {
     try { $Existing = & $LauncherPath --version 2>$null | Select-Object -First 1 } catch {}
+    # A launcher that cannot report its version is still an earlier install.
+    if (-not $Existing) { $Existing = "unknown" }
 }
 
 if ($Existing) {
@@ -1036,19 +1042,10 @@ try {
         Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
 }
 
-# Gracefully reload any running background server onto the freshly installed
-# binary (issue #291). `server reload` only reloads a genuinely-older daemon,
-# hands its live sessions to the new process, and is a no-op when nothing is
-# running, so it is safe to call unconditionally. Best-effort: never fail the
-# install over it.
+# Leave the daemon running if it cannot defer the upgrade safely.
 if ($env:HORON_AGENT_SKIP_SERVER_RELOAD -ne "1") {
     try {
-        # `--when-idle` lets running turns finish before the handoff; a release
-        # that predates the flag refuses it and takes the plain reload instead.
-        & $LauncherPath server reload --when-idle 2>$null | Out-Null
-        if ($LASTEXITCODE -ne 0) {
-            & $LauncherPath server reload 2>$null | Out-Null
-        }
+        & $LauncherPath server reload --when-disconnected 2>$null | Out-Null
     } catch {
     }
 }
@@ -1093,6 +1090,27 @@ if (Get-Command horon-agent -ErrorAction SilentlyContinue) {
     Write-Host "  Open a new terminal window, then run:"
     Write-Host ""
     Write-Host "    horon-agent" -ForegroundColor Green
+}
+
+# A first install on an interactive console runs `horon setup`, which checks
+# what Horon needs (the interactive client, a model provider, git, Python
+# 3.10+) and offers to install the missing packages with winget or Scoop. An
+# update, a home that was already set up, a redirected console, CI, -NoSetup
+# and HORON_NO_SETUP=1 only print the hint.
+$setupHint = "Run 'horon setup' to check and install what Horon needs (git, Python 3.10+, a model provider)."
+$alreadySetUp = $Existing -or (Test-Path -LiteralPath (Join-Path $HoronAgentHome "setup.json"))
+$interactiveConsole = [Environment]::UserInteractive -and -not [Console]::IsInputRedirected -and -not [Console]::IsOutputRedirected
+if ($alreadySetUp) {
+    # Nothing to do on an update.
+} elseif ($NoSetup -or $env:HORON_NO_SETUP -or $env:CI -or -not $interactiveConsole) {
+    Write-Info $setupHint
+} else {
+    Write-Host ""
+    Write-Info "Running 'horon setup' (set HORON_NO_SETUP=1 to skip it next time)..."
+    & $LauncherPath setup
+    if ($LASTEXITCODE -ne 0) {
+        Write-Warn "horon setup did not finish; run 'horon setup' again any time"
+    }
 }
 }
 

@@ -20,7 +20,15 @@ horon-agent는 여러 계층으로 시스템 프롬프트를 만든다. 그중 �
 4. 네이티브 마크다운 규칙: 세션 경계에 `StaticPromptSources`로 캡처하는 `# Rules`(상시 적용 본문)와 `# Available Rules`(조건부 규칙 요약 색인)다(아래 "규칙" 절 참고).
 5. 프롬프트 오버레이: `./.horon/prompt-overlay.md`와 `~/.horon/prompt-overlay.md`.
 6. 선호 도구: `./.horon/preferred-tools.md`와 `~/.horon/preferred-tools.md`.
-7. 메모리와 활성 스킬 프롬프트. 시스템 프롬프트에 들어가지 않고 대화 끝에 덧붙는 알림으로 모델에 간다(턴 문맥과 기억 요약, [요청은 늘어나기만 한다](/ko/reference/runtime/turns#요청은-늘어나기만-한다-턴-문맥) 참고). 스킬 목록이 어디서 오는지는 아래 "스킬" 절에 있다.
+7. 메모리, 활성 시간대 지시(`# Timezone`), 활성 스킬 프롬프트, `# Response Language`. 정적 시스템 프롬프트에 들어가지 않고 대화 끝에 덧붙는 추가 전용 알림으로 모델에 간다(턴 문맥과 기억 요약, [요청은 늘어나기만 한다](/ko/reference/runtime/turns#요청은-늘어나기만-한다-턴-문맥) 참고). 그래서 세션 도중 언어나 시간대를 바꿔도 정적 프리픽스 캐시가 깨지지 않는다. `# Timezone`은 활성 IANA 시간대, UTC 오프셋, 또는 현지 날짜가 `# Session Context`와 달라질 때(또는 세션에 이전 `# Timezone` 갱신이 이미 있을 때)만 시·분·초를 뺀 날짜 단위 `Today` / `Tomorrow` / `Yesterday` 정보로 들어가, 변경 없는 같은 날 세션에는 턴 문맥 바이트를 추가하지 않고 같은 날 도구 왕복에서도 KV 캐시 접두사 적중을 유지하면서 세션 중 시간대 전환·자정 경과·서머타임 전환은 즉시 반영한다. 스킬 목록이 어디서 오는지는 아래 "스킬" 절에 있다.
+
+### 응답 언어 (`# Response Language`)
+
+에이전트의 사용자 응답 언어 기본값은 `auto`다. 실행 중인 운영체제와 기기의 로케일(macOS `CoreFoundation`, Linux 로케일 환경 변수와 `/etc/locale.conf`, Windows `GetUserDefaultLocaleName`)을 읽어 정식 코드 5종(`en`, `ko`, `jp`, `zh`, `es`)으로 정규화한다(`ja -> jp`, `cn -> zh`와 `ko_KR`, `ja_JP`, `zh-TW` 같은 지역 태그는 입력 시 정식 코드로 정규화된다). 지원하지 않거나 읽을 수 없는 로케일은 `en`으로 돌아간다. 사용자가 직접 지정한 값(`--language`, `HORON_AGENT_LANGUAGE`, `[display] language`, `/language`)은 항상 기기 감지보다 우선하며, `auto`로 바꾸면 기기 감지로 되돌아간다.
+
+- **정적 캐시 보존 전달**: `crates/base/src/prompt/system_prompt.md`는 정적 상태를 유지하고 기본 응답 언어를 영어로 둔다. 유효 언어가 영어 외 언어이거나 앞서 `# Response Language` 지시가 들어간 세션에서 영어로 되돌릴 때만 `SplitSystemPrompt::dynamic_part`(`# Turn context`)에 `# Response Language`를 덧붙인다. 언어 전환이 없는 기본 영어 세션은 추가 프롬프트 바이트가 0이다.
+- **전체 사용자 노출 범위**: 이 지시는 메인 에이전트뿐 아니라 하위 세션(`task` 하위 작업자, `swarm` 워커, `/side` 질의, `/fork`, `irc` 자동 응답)이 사용자에게 보여 주는 설명, 요약, 질문, 오류·복구 안내, 진행 상황 문장 전체에 적용된다. 사용자가 다른 언어로 질문해도 설정 언어로 답하며, 사용자가 다른 언어로 답해 달라고 명시적으로 요청할 때만 그 요청을 따른다.
+- **전문 용어 원문 유지**: `git`, `branch`, `commit`, `PR`, 셸 명령어, 플래그, 코드, 파일 경로, 식별자, 로그, 도구 인자는 억지로 번역하지 않는다.
 
 ### 안내 추가 (가장 흔한 작업)
 
@@ -187,18 +195,14 @@ context를 첫 메시지로 받는다([팬아웃: `spawn_many`](/ko/reference/ru
 ### 요청 수준 자동 위임(`swarm_delegation`)
 
 `Agent::build_request_system_prompt`(`crates/app-core/src/agent/prompting.rs`,
-`crates/app-core/src/agent/swarm_delegation.rs`)는 요청의 도구 카탈로그에서 `swarm`에 닿을 수 있을 때
-(직접 노출되었거나 `toolbox` 및 공급자 기본 지연 로딩 뒤에 있을 때) Python `eval` 활성 여부와 무관하게
-요청의 `static_part`에 캐시 가능한 ``# Sub-agents (`swarm`)`` 절을 붙인다. `swarm`이 `toolbox` 뒤에
-지연 로드된 상태면 `toolbox`의 `action: "run"`, `tool: "swarm"` 단발 호출 예시를 함께 붙여 추론 강도를
-미리 바꾸지 않고도 한 턴에 위임하게 한다.
+`crates/app-core/src/agent/swarm_delegation.rs`)는 최상위 세션이 직접, `toolbox` 또는 공급자 지연 로딩으로
+`task`를 호출할 수 있으면 캐시 가능한 ``# Sub-agents (`task`)`` 절을 붙인다. 일반 위임에는 `task`를 쓰고
+사용자가 명령으로 명시한 경우에만 `swarm`을 쓰도록 안내한다. `[features] swarm`을 꺼도 `task`는 사용할 수 있다.
+자식 세션, SDK `system_prompt` 재정의, 별도 지시가 있는 `swarm` 또는 `swarm-deep` 모드에는 이 절을 넣지 않는다.
 
-자식 세션(`parent_id.is_some()`), SDK `system_prompt` 재정의, 도구 표면이 `swarm`에 닿지 않는 세션,
-`[features] swarm = false`, 그리고 이미 `swarm`이나 `swarm-deep` 모드에 있는 세션(대신
-`SWARM_EFFORT_DIRECTIVE`를 지님)에는 이 절을 넣지 않는다. `[agents] swarm_delegation`
-(`HORON_AGENT_SWARM_DELEGATION`)이 정책을 고른다. 기본값 `"auto"`는 30줄 안팎의 단일 파일 수정과 단일
-조각을 직접 처리하고 2개 이상의 독립 조각이나 낯선 코드 탐색만 병렬 위임하며, `"eager"`는 조각 간
-계약이 정해지면 다단계 작업을 우선 위임하고, `"off"`는 이 절을 끈다([이름 붙은 에이전트 정의](/ko/reference/runtime/swarm-task-graph) 참고).
+`[agents] swarm_delegation`(`HORON_AGENT_SWARM_DELEGATION`)은 위임 안내를 제어한다. 기본값 `auto`는 한 덩어리로
+처리할 수 있는 작업은 직접 수행하고 독립된 작업이나 광범위한 탐색을 위임한다. `eager`는 여러 단계의 작업을 우선
+위임하고 `off`는 안내를 생략한다. 도구 권한에는 계속 프로필과 [이름 붙은 에이전트 정의](/ko/reference/runtime/swarm-task-graph)가 적용된다.
 
 ## 턴별 추론 강도 키워드
 
@@ -277,7 +281,7 @@ agents: ["main", "sub"]
 
 ### 규칙 읽기와 글롭 첨부
 
-- 모델은 `read` 도구로 `rule://<이름>`을 읽어 활성 규칙 본문을 필요할 때 불러온다([`TOOLS.ko.md`](/ko/reference/runtime/tools) 참고).
+- 모델은 `read` 도구로 `rule://<이름>`을 읽어 활성 규칙 본문을 필요할 때 불러온다([`tools.mdx`](/ko/reference/runtime/tools) 참고).
 - `read`, `edit`, `write`, `apply_patch`가 작업 폴더 안 파일을 다룰 때 작업 폴더 기준 상대 경로가 조건부 규칙의 `globs`와 맞으면 `nested_agents::inject_rules_for_path`가 세션당 한 번 `<project-rule path="rule://<이름>">` 블록을 결과에 덧붙인다(규칙당 최대 16 KiB, 호출당 최대 32 KiB, 추적 세션 최대 64개). 상시 적용 규칙과 그 세션에서 이미 `read rule://<이름>`으로 읽은 규칙은 건너뛰어 본문이 중복 주입되지 않는다.
 
 ## 스킬
@@ -320,7 +324,7 @@ agents: ["main", "sub"]
 
 ### 스킬 읽기와 호출
 
-- 모델은 `read`로 `skill://<이름>`을 읽어 본문을 받는다. 결과 맨 위에 `## Skill: <이름>`과 스킬 폴더(`Base directory`)가 붙는다. `skill://<이름>/<경로>`는 그 폴더 안의 파일을 읽는다. 자세한 규칙은 [`TOOLS.ko.md`](/ko/reference/runtime/tools)의 "스킬 읽기" 절에 있다.
+- 모델은 `read`로 `skill://<이름>`을 읽어 본문을 받는다. 결과 맨 위에 `## Skill: <이름>`과 스킬 폴더(`Base directory`)가 붙는다. `skill://<이름>/<경로>`는 그 폴더 안의 파일을 읽는다. 자세한 규칙은 [`tools.mdx`](/ko/reference/runtime/tools)의 "스킬 읽기" 절에 있다.
 - 사용자는 `/<이름> 할 일`이나 `/skill:<이름> 할 일`로 스킬을 부른다. `/skill:` 뒤에는 등록된 이름만 맞고, 첫 토큰이 파일 경로처럼 생겼으면(점이나 역슬래시가 있으면) 등록된 이름과 같아도 호출로 보지 않는다. 터미널에 끌어다 놓은 `/tmp/x.png` 같은 입력을 지키려는 것이다.
 - 목록이 48 KiB를 넘으면 설명을 먼저 빼고, 그래도 넘치면 이름 목록을 자르고 빠진 개수를 적는다. 빠진 스킬도 `skill://`과 `/skill:`로 그대로 쓸 수 있다.
 

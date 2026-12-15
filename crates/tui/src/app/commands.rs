@@ -11,9 +11,6 @@ use crate::voice::{CONSENT, Outcome, Phase, Start, USAGE};
 /// Assistant answers `/links` reads back from the transcript.
 const LINK_ANSWERS: usize = 8;
 
-/// The title the link list is drawn with.
-const LINK_TITLE: &str = "Links";
-
 /// What `/links` says, and the list draws, when no answer held a link.
 const NO_LINKS: &str = "no http links in the recent answers";
 
@@ -41,15 +38,15 @@ impl App {
                     // same as `/help model`; a second one is part of the name.
                     let name = name.strip_prefix('/').unwrap_or(name);
                     let entries = self.commands.entries();
-                    match crate::help::detail(&entries, name) {
+                    match crate::help::detail_in(self.language, &entries, name) {
                         Some(detail) => self.transcript.push_notice(detail),
-                        None => self.warn(crate::help::unknown(name)),
+                        None => self.warn(crate::help::unknown_in(self.language, name)),
                     }
                     None
                 }
             },
             Local::Keys => {
-                let listing = crate::help::key_text(&self.bindings);
+                let listing = crate::help::key_text_in(self.language, &self.bindings);
                 self.transcript.push_notice(listing);
                 // A listing of every key is taller than most panes and would be
                 // drawn from its end; the next frame measures it and puts its
@@ -64,6 +61,11 @@ impl App {
                 // `transcript.tool_output_lines`), and a fresh one would put
                 // the defaults back while /settings kept showing the saved
                 // values. Picking a session already clears it this way.
+                // The session itself still holds what the pane drops, which
+                // the exit line that reopens it has to know.
+                if crate::resume_hint::holds_conversation(self.transcript.items()) {
+                    self.cleared_conversation.clone_from(&self.session_id);
+                }
                 self.transcript.clear();
                 self.scroll = Default::default();
                 None
@@ -114,6 +116,7 @@ impl App {
                 })
             }
             Local::Settings => self.open_settings(),
+            Local::Timezone => self.run_timezone(arguments),
             // `/side` asks a read-only child of this conversation a question.
             // Nothing leaves the client until the question is non-empty.
             Local::Side => self.run_side(arguments),
@@ -127,7 +130,7 @@ impl App {
             // `/jobs` reads the live list from the daemon: a job that started
             // or ended on another client is not in this transcript.
             Local::Jobs => self.open_jobs(),
-            // `/resume` lists the stored sessions when no id is given and
+            // `/resume` lists main sessions when no id is given and
             // moves to the session itself when one is.
             Local::Resume => self.change_session("resume", "Resume session", arguments),
             Local::Archived => self.open_archived_sessions(),
@@ -200,12 +203,12 @@ impl App {
                 self.run_live_voice(arguments);
                 None
             }
-            // `/update` runs `horon-agent update` beside this client; the
-            // server reloads once idle and the bridge reconnects by itself.
+            // Install in the background without leaving this session.
             Local::Update => {
                 self.run_update();
                 None
             }
+            Local::Language => self.run_language(arguments),
         }
     }
 
@@ -284,7 +287,8 @@ impl App {
                 Row::new(url.clone(), url).with_preview(vec!["enter opens this in the default browser".to_string()])
             })
             .collect();
-        self.picker = Some(Picker::new(Kind::Links, LINK_TITLE, rows, NO_LINKS));
+        let title = crate::i18n::ui(self.language, crate::i18n::UiKey::PickerTitleLinks);
+        self.picker = Some(Picker::new(Kind::Links, title, rows, NO_LINKS).with_language(self.language));
     }
 
     /// Point the command registry at the working directory and read the files.

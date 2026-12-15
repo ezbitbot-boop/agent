@@ -631,6 +631,7 @@ impl Request {
             Request::SetModel { id, .. } => *id,
             Request::SetReasoningEffort { id, .. } => *id,
             Request::RenameSession { id, .. } => *id,
+            Request::SetInitialTitle { id, .. } => *id,
             Request::ArchiveSession { id, .. } => *id,
             Request::DeleteSession { id, .. } => *id,
             Request::SetSessionSaved { id, .. } => *id,
@@ -686,6 +687,7 @@ impl Request {
         matches!(
             self,
             Request::Ping { .. }
+                | Request::Reload { when_idle: true, .. }
                 // Usage invalidation only touches process-wide caches, so a
                 // one-shot client can send it without subscribing to a session.
                 | Request::InvalidateOpenAiUsage { .. }

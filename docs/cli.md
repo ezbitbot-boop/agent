@@ -6,17 +6,29 @@
 
 | Need | Command | Notes |
 | --- | --- | --- |
+| Check and install what Horon needs | `horon setup` | Reports the interactive client, a model provider, git, Python 3.10+ and the Linux clipboard reader, then installs missing packages after one confirmation. `--check` (exit `1` when a required item is missing), `--json`, `--yes`, `--lsp` (language servers). See [install.md](install.md#after-installing-horon-setup) |
 | Terminal client | `horon` | Hands off to `horon-tui`; see [overview.md](overview.md) for the conditions |
-| One task, then exit | `horon run "<message>"` | Exits `1` on a guardrail stop, `length`, or an empty turn. Up to 6 follow-up turns continue unfinished todos (`HORON_AGENT_RUN_AUTO_POKE=0` disables). Supports `--json`, `--ndjson`, `--no-session`, `--max-time <SECONDS>`, `--wait-async`, `--a2ui` / `--a2ui-catalog <URI>`, `--approval <write\|all>`, `--advisor <on\|off>`, `--config <FILE>`, `--system-prompt` / `--append-system-prompt` / `--system-template`, `--approve-plan`, `--print-thoughts`, `--no-pty`, `--max-cost <USD>`, `--warn-cost <USD>` |
+| One task, then exit | `horon run "<message>"` | Exits `1` on a guardrail stop, `length`, or an empty turn. Up to 6 follow-up turns continue unfinished todos (`HORON_AGENT_RUN_AUTO_POKE=0` disables). Supports `--thinking`, `--service-tier`, `--json`, `--ndjson`, `--no-session`, `--max-time <SECONDS>`, `--wait-async`, `--a2ui` / `--a2ui-catalog <URI>`, `--approval <write\|all>`, `--advisor <on\|off>`, `--config <FILE>`, `--system-prompt` / `--append-system-prompt` / `--system-template`, `--approve-plan`, `--print-thoughts`, `--no-pty`, `--max-cost <USD>`, `--warn-cost <USD>` |
 | Line prompt | `horon repl` | No full-screen client |
 | Daemon | `horon serve` | `--server-name <name>` gives it a stable identity |
 | Daemon control | `horon server start\|reload\|stop\|promote` | `reload` keeps live sessions; `stop` needs `--force` |
 | Editor | `horon acp` | [editors.md](editors.md) |
 | Host program | `horon rpc` (or `--mode rpc`) | [rpc.md](rpc.md) |
 | SDK socket | `horon api-bridge` (alias `api`) | [harness-api.md](harness-api.md) |
-| Resume a session | `horon --resume <id>` | [sessions.md](sessions.md) |
+| Resume a session | `horon --resume <id>`, or bare `horon --resume` to pick one (a list when piped) | [sessions.md](sessions.md) |
 
-Common global flags: `-m/--model <id>`, `--provider-profile <name>`, `-p/--provider <id>` (a built-in provider id, default `auto`), `--tool-profile <core|full|acp|minimal|none>`, `--tools <names>`, `--disabled-tools <names>`, `--disable-base-tools`, `--mcp-tools <auto|eager|deferred>`, `--role <role>=<model>`, `--prewalk <model|role:name>`, `--no-prewalk`, `--isolated-profile <name>` (separate config, sessions, credentials and sockets), `--show-profile`, `--trust-workspace`, `-C/--cwd <dir>`, `--remote-working-dir <dir>`, `--add-dir <PATH>`, `--plan`, `--goal <TEXT> --goal-budget <TOKENS>`, `--no-context-files`, `--no-rules`, `--rules <patterns>`, `--no-skills`, `--skills <patterns>`, `--resume [<id>]`, `--continue` (latest session), `--quiet`, `--trace`, `--no-update`. `horon run` adds `--thinking`, `--service-tier`, `--approval`, `--advisor`, `--config`, `--system-prompt`, `--append-system-prompt`, `--system-template`, `--approve-plan`, `--a2ui`, `--a2ui-catalog`, `--max-cost`, `--warn-cost`, `--max-time`, `--no-session`, `--no-pty`, `--wait-async`, `--print-thoughts`.
+### Global flags by task
+
+| Task | Flags |
+| --- | --- |
+| Select a model | `-m/--model <id>`, `--provider-profile <name>`, `-p/--provider <id>` (built-in provider, default `auto`), `--role <role>=<model>` |
+| Set language and local time | `--language <code>`, `--timezone <IANA>` (alias `--tz`). Both default to `auto`. See [configuration.md](configuration.md) |
+| Choose tools | `--tool-profile <profile>`, `--tools <names>`, `--disabled-tools <names>`, `--disable-base-tools`, `--mcp-tools <auto\|eager\|deferred>` ([tools.md](tools.md)) |
+| Plan and track work | `--plan`, `--goal <text>`, `--goal-budget <tokens>`, `--prewalk <model\|role:name>`, `--no-prewalk` |
+| Control context | `--no-context-files`, `--no-rules`, `--rules <patterns>`, `--no-skills`, `--skills <patterns>` |
+| Choose a workspace | `-C/--cwd <dir>`, `--remote-working-dir <dir>`, `--add-dir <path>`, `--trust-workspace` |
+| Separate or resume sessions | `--isolated-profile <name>` (separate config, sessions, credentials and sockets), `--show-profile`, `--resume [<id>]`, `--continue` (latest session) |
+| Control startup and output | `--quiet`, `--trace`, `--no-update` |
 
 ## Providers and models
 
@@ -48,7 +60,7 @@ Common global flags: `-m/--model <id>`, `--provider-profile <name>`, `-p/--provi
 
 | Command | Purpose |
 | --- | --- |
-| `horon config show\|check [--json] \| get <key> \| set <key> <value>` | Effective configuration / validate `config.toml` (exit `1` on bad TOML, unknown keys, unknown default provider) / read one effective key or persist a writable key such as `memory.backend` |
+| `horon config show\|check [--json] \| get <key> \| set <key> <value>` | Effective configuration / validate `config.toml` (exit `1` on bad TOML, unknown keys, unknown default provider) / read one effective key or persist a writable key such as `language` or `memory.backend` |
 | `horon mcp list\|test\|login\|logout <server>` | MCP servers and remote OAuth ([mcp.md](mcp.md)) |
 | `horon skills ...` | List skills with provenance, install from an approved source ([skills.md](skills.md)) |
 | `horon package install\|list\|verify\|disable\|remove` | Rust extension and plugin packages ([packages.md](packages.md)) |

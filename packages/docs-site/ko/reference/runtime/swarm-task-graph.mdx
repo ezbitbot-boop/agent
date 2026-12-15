@@ -13,7 +13,7 @@ description: "Swarm 태스크 DAG 설계. 기본으로 꺼져 있는 기능이�
 일꾼이 된다. 설계 논의를 바탕으로 아키텍처, 데이터 모델, 완료와 커버리지 보장, 편향 예산, 도구
 표면을 기록한다.
 
-데몬이나 워크트리 격리, 의존성 그래프가 필요 없는 가벼운 프로세스 내 병렬 하위 작업은 루트 세션에서 별도의 즉시 전송 도구 `task`가 맡는다([`TOOLS.ko.md`](/ko/reference/runtime/tools) 참고).
+데몬이나 워크트리 격리, 의존성 그래프가 필요 없는 가벼운 프로세스 내 병렬 하위 작업은 루트 세션에서 별도의 즉시 전송 도구 `task`가 맡는다([`tools.mdx`](/ko/reference/runtime/tools) 참고).
 
 ---
 
@@ -431,8 +431,8 @@ spawn은 역할을 매번 다시 적지 않고 이름으로 부를 수 있다. `
 - 정확히 같은 이름을 가진 첫 단계가 이긴다. 프로젝트 정의는 같은 이름의 사용자·내장 정의를 가리고,
   사용자 정의는 내장 정의를 가린다.
 - `swarm`이나 `swarm-deep` 모드 밖의 최상위 세션도 `[agents] swarm_delegation`(기본값 `"auto"`,
-  `"eager"`, `"off"`, 환경변수 `HORON_AGENT_SWARM_DELEGATION`)에 따라 이 역할들을 안내하는 작업량
-  기반 자동 위임 지침을 받는다.
+  `"eager"`, `"off"`, 환경변수 `HORON_AGENT_SWARM_DELEGATION`)에 따라 이 역할들을 안내하는 `task`
+  자동 위임 지침을 받는다.
 
 프런트매터 키는 다른 도구의 이름이 아니라 이 저장소의 spawn 어휘를 따른다. `name`,
 `description`, `tools`(허용 목록), `model`, `effort`, `output_schema`(JSON 스키마)다. Markdown

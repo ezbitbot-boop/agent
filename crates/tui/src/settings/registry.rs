@@ -96,7 +96,13 @@ impl SettingSpec {
     pub fn accepts(&self, value: &SettingValue) -> bool {
         match (self.kind, value) {
             (SettingKind::Bool, SettingValue::Bool(_)) => true,
-            (SettingKind::Text, SettingValue::Str(_)) => true,
+            (SettingKind::Text, SettingValue::Str(raw)) => {
+                if self.id == "timezone" {
+                    horon_agent_tool_types::TimezoneSetting::parse_strict(raw).is_ok()
+                } else {
+                    true
+                }
+            }
             (SettingKind::Enum(values), SettingValue::Str(value)) => values.contains(&value.as_str()),
             (SettingKind::Number, SettingValue::Number(_)) => true,
             (SettingKind::Array, SettingValue::List(_)) => true,
@@ -105,6 +111,7 @@ impl SettingSpec {
     }
 }
 
+const LANGUAGES: &[&str] = &["auto", "en", "ko", "jp", "zh", "es"];
 const SYMBOLS: &[&str] = &["unicode", "nerd", "ascii"];
 const STATUSLINE_PRESETS: &[&str] = &["default", "minimal", "custom"];
 const CHANGE_PALETTES: &[&str] = &["theme", "accessible"];
@@ -118,6 +125,30 @@ const STATUSLINE_BACKGROUNDS: &[&str] = &["theme", "terminal"];
 /// key that nothing reads yet still resolves and reports where its value came
 /// from, which is what the settings overlay draws.
 pub const REGISTRY: &[SettingSpec] = &[
+    SettingSpec {
+        id: "language",
+        kind: SettingKind::Enum(LANGUAGES),
+        env: "HORON_TUI_LANGUAGE",
+        default: DefaultValue::Text("auto"),
+        ui: UiMeta {
+            tab: "Appearance",
+            group: "Language",
+            label: "Language",
+            description: "Interface and agent response language: auto detects from this device (fallback en), or pin en, ko, jp, zh, es.",
+        },
+    },
+    SettingSpec {
+        id: "timezone",
+        kind: SettingKind::Text,
+        env: "HORON_TUI_TIMEZONE",
+        default: DefaultValue::Text("auto"),
+        ui: UiMeta {
+            tab: "Appearance",
+            group: "Timezone",
+            label: "Timezone",
+            description: "IANA timezone for clocks, timestamps, prompts, and schedules: auto detects from this device (fallback UTC), or pin e.g. Asia/Seoul, America/New_York, UTC.",
+        },
+    },
     SettingSpec {
         id: "theme",
         kind: SettingKind::Text,
@@ -319,7 +350,7 @@ pub const REGISTRY: &[SettingSpec] = &[
             tab: "Appearance",
             group: "Terminal",
             label: "Program status",
-            description: "Report working, waiting, done and failed states to the terminal (OSC 7501), where the terminal supports it.",
+            description: "Report activity, input requests, completion and failures to Herdr or a terminal supporting OSC 7501. On by default in Herdr.",
         },
     },
     SettingSpec {

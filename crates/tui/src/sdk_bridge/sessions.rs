@@ -6,13 +6,35 @@
 //! one answer out. None of it touches the UI queue, so a caller only has to
 //! decide what a failure means for the client.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use horon_agent_sdk::api::ApiEvent;
 use horon_agent_sdk::{ConnectOptions, Error, ErrorKind, EventStream, HistoryMessage, HoronAgentClient, SessionInfo};
 
 use super::{AttachedSession, ForkRow, Incoming, cut, detail, runtime};
+
+/// What to tell the user when the first connection fails.
+pub(super) fn explain_connect(error: &Error, socket: &Path) -> String {
+    match &error.kind {
+        ErrorKind::ConnectFailed { path, cause } => {
+            let where_ = path.as_deref().unwrap_or(socket).display();
+            format!("no harness answered at {where_}. Start the daemon (horon-agent serve) and try again. {cause}")
+        }
+        ErrorKind::UnsupportedVersion {
+            client_major,
+            server_major,
+            ..
+        } => match server_major {
+            Some(server) => format!(
+                "this UI speaks protocol v{client_major} but the running daemon speaks v{server}. \
+                 Update the daemon and the UI to the same release."
+            ),
+            None => format!("the daemon did not complete the v{client_major} handshake. Restart it and try again."),
+        },
+        _ => format!("cannot reach the harness: {error}"),
+    }
+}
 
 type InitialAttach = Option<(AttachedSession, Option<String>)>;
 
@@ -36,7 +58,7 @@ pub(super) fn open_initial(
                 .attach_session(session_id)
                 .map_err(|error| InitialOpenError(explain_attach(&error, session_id)))?;
             let (model, effort) = runtime::identity(client, &session.session_id);
-            let history = peek(client, &session.session_id);
+            let history = conversation(client, &session.session_id);
             let attached_dir = session_directory(&session);
             let attached = described(session.clone(), history, model, effort, socket);
             Ok((session, Some((attached, attached_dir))))
@@ -79,6 +101,12 @@ pub(super) struct Dial {
     supports_ask_requests: bool,
     supports_permission_requests: bool,
     a2ui: Option<horon_agent_sdk::A2uiSessionCapabilities>,
+    /// The endpoint is this user's own daemon: no explicit socket and no
+    /// `HORON_AGENT_API_SOCKET` override, so the default resolution reaches
+    /// the daemon `ensure_runtime` starts on this machine. An explicit or
+    /// forwarded socket may speak for a harness on another machine, whose
+    /// session paths are not this machine's.
+    pub(super) local: bool,
 }
 
 impl Dial {
@@ -93,6 +121,7 @@ impl Dial {
             supports_ask_requests: options.supports_ask_requests,
             supports_permission_requests: options.supports_permission_requests,
             a2ui: options.a2ui.clone(),
+            local: options.socket_path.is_none() && std::env::var_os("HORON_AGENT_API_SOCKET").is_none(),
         }
     }
 
@@ -199,23 +228,26 @@ pub(super) fn resumed(
     // cannot be the answer's failure: the caller moves the worker with
     // `follow` only once this returns, and an error would leave it filtering
     // events and naming requests with the session the daemon just left. The
-    // conversation shows empty instead.
-    let history = history_or_empty(client.get_history(&session.session_id));
+    // conversation shows what the tail holds, or empty, instead.
+    let history = conversation(client, &session.session_id);
     let (model, effort) = runtime::identity(client, &session.session_id);
     let directory = session_directory(&session);
     Ok((described(session, history, model, effort, socket), directory))
 }
 
-/// The stored conversation an attach reports when the read itself failed.
+/// The whole stored conversation of a session being opened, for the screen.
 ///
-/// Once the attach answered, the daemon has this connection on the new
-/// session, and nothing here can move it back. The read's error is spent as an
-/// empty conversation rather than as the answer's failure.
-pub(super) fn history_or_empty<E>(read: Result<Vec<HistoryMessage>, E>) -> Vec<HistoryMessage> {
-    let Ok(messages) = read else {
-        return Vec::new();
-    };
-    messages
+/// `horon --resume <id>` (a `--session` start) and `/resume <id>` both show
+/// every stored message. The full read serves a current session; a
+/// single-file record from an earlier release, or a daemon without the
+/// history capability, answers it empty or not at all, and then the newest
+/// messages the tail holds are shown rather than an empty conversation. A read
+/// that fails is never the attach's failure: the attach already moved the
+/// connection to this session.
+pub(super) fn conversation(client: &HoronAgentClient, session_id: &str) -> Vec<HistoryMessage> {
+    messages(client.get_history(session_id), || {
+        Ok::<_, Error>(peek(client, session_id))
+    })
 }
 
 /// Move the worker to the session a change answered with.

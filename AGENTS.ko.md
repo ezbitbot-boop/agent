@@ -79,6 +79,7 @@
 |`docs/`|에이전트용 문서. 영어로만 쓰고 주제별 평평한 페이지로 둔다. 에이전트 바이너리에 컴파일되어 `horon://<페이지>`와 `horon` 도구로 제공된다|
 |`packages/sdk/typescript`, `packages/sdk/python`|TypeScript 및 Python SDK|
 |`packages/npm/horon`|`@horon-ai/horon` 런처|
+|`packages/magpie-plugins`|magpie 플러그인(Bun, 의존성 없음). `agent-horon`은 Horon을 magpie 에이전트 화면에 올리고 `[providers.magpie-plugin]` 프로필을 써 준다|
 |`packages/docs-site`|agent.horon.ai 사이트(Mintlify 프로젝트)이자 개발자 레퍼런스의 원본. `reference/`(영어), `ko/reference/`(한국어, 같은 경로), `images/reference/`를 직접 고친다. 생성되는 페이지는 `reference/philosophy`, `ko/reference/philosophy`, `reference/sdk/*`뿐이며 `scripts/ci/sync_docs_site.py`가 `PHILOSOPHY*.md`와 SDK·npm README에서 만든다. Mintlify는 `deploy/docs` 브랜치만 배포하고, `main`에서 이 폴더가 바뀌면 `docs-site-deploy.yml`만 그 브랜치를 `main`으로 앞당긴다(`packages/docs-site/README.md`)|
 |`scripts/ci`, `scripts/perf`, `scripts/release`, `scripts/install`, `scripts/npm`|게이트, 벤치마크, 릴리스, 설치, 패키징 스크립트|
 
@@ -96,6 +97,8 @@
 |설정|기본값|다른 값|
 |---|---|---|
 |도구 프로필(`--tool-profile`, `HORON_AGENT_TOOL_PROFILE`, `[tools] profile`)|`core`|`full`, `acp`, `minimal`/`lite`, `none`|
+|언어(`--language`, `HORON_AGENT_LANGUAGE`, `[display] language` 또는 최상위 `language`)|`auto` (OS 로캘 감지, 지원하지 않으면 `en`)|`en`, `ko`, `jp`, `zh`, `es`. `ja`는 `jp`로, `cn`은 `zh`로 정규화한다|
+|시간대(`--timezone` / `--tz`, `HORON_AGENT_TIMEZONE`, `[display] timezone` 또는 최상위 `timezone`)|`auto` (호스트 OS 시간대 자동 감지, 실패 시 `UTC`)|유효한 IANA 시간대 이름(예: `Asia/Seoul`, `America/New_York`, `UTC`). 직접 지정한 값이 항상 OS 감지보다 우선하며, 저장·전송 타임스탬프는 UTC로 유지|
 |`[acp] profile`|`standard`|`extended`, `full`|
 |`[tools] redo`|`true`|`false`면 도구가 빠진다|
 |`[tools] edit_mode`|`hashline` (`edit`이 앵커 기반 `ops`를 광고하고, `read`가 기본으로 앵커를 출력)|`replace` (`old_string`/`new_string`); `HORON_AGENT_EDIT_MODE`가 한 프로세스에서 우선한다. 값이 없을 때 예전 `hashline_edit = false`, `disabled = ["hashline_edit"]`, `load_mode` `off`는 `replace`를 고른다. `edit`은 어느 mode에서든 두 형식을 모두 받는다|
@@ -103,13 +106,13 @@
 |`[tools] ask_policy`|`recommended`|`error`|
 |`[tools] bash_pty`|`auto`|`off`, `always`|
 |`[tools] irc`, `checkpoint`|`true`|`false`면 도구가 빠진다. `HORON_AGENT_IRC`가 단일 프로세스에 대해 `irc`를 덮어쓴다|
-|`[irc] mailbox_cap`, `max_body_bytes`, `wait_max_secs`, `broadcast_concurrency`|`100`, `65536`, `300`, `16`|1 이상의 값|
+|`[irc] mailbox_cap`, `max_body_bytes`, `wait_max_secs`, `broadcast_concurrency`, `external_policy`, `consent_timeout_secs`, `peer_rate_limit`, `peer_rate_window_secs`, `external_wake_budget`, `external_wake_window_secs`, `max_auto_turns`|`100`, `65536`, `300`, `16`, `ask`, `60`, `30`, `60`, `20`, `600`, `8`|`external_policy`: `ask`, `allow`, `deny`, `confirm`; 숫자 값은 1 이상|
 |`[tools] eval`|`true`|`false`면 도구가 빠진다. 셀은 `PATH`에 Python 3.10 이상이 있어야 하고 `bash`와 똑같이 승인을 묻는다|
 |`[features] crash_bundles`|`true`|`false`|
 |`[features] turn_recovery`|`conservative`|`aggressive`, `off`|
 |`[features] foreign_rules`, `stream_rules`, `repeat_guard`|`false`|`true`|
 |`[features] effort_keywords`|`true`|`false`|
-|`[agents] swarm_delegation`|`auto` (`/effort swarm*` 밖의 최상위 세션에서 작업량 기준으로 `swarm`을 자동 위임)|`eager`, `off`. `HORON_AGENT_SWARM_DELEGATION`이 단일 프로세스에 대해 덮어쓴다|
+|`[agents] swarm_delegation`|`auto` (최상위 세션에 `task` 위임을 권장하며 도구 접근 권한은 바꾸지 않음)|`eager`, `off`. `HORON_AGENT_SWARM_DELEGATION`이 단일 프로세스에 대해 덮어쓴다|
 |`[prewalk] enabled`|`false`|`true`. 켜면 설정 검증을 통과하는 `into`(모델 ID 또는 `role:<name>`)가 필요하다|
 |`[storage] sync`|`full`|`fast`. `HORON_AGENT_STORAGE_SYNC`가 단일 프로세스에 대해 덮어쓰며, 알 수 없는 값은 경고 한 줄과 함께 `full`로 폴백한다|
 |`[features] pricing_refresh`|`false`|`true`. `HORON_AGENT_PRICING_REFRESH=1` 또는 `0`이 단일 프로세스에 대해 덮어쓴다|
@@ -204,7 +207,7 @@ python3 scripts/ci/check_headless_graph.py
 
 `ci.yml`과 `structural-perf.yml`은 `Changed Paths` 잡(`scripts/ci/classify_changes.py`, 16개 불리언 레인 출력)으로 시작해 파일별로 변경을 분류한다. PR은 대상 베이스와 비교하고, `dev` 첫 시도 푸시는 같은 워크플로의 최근 성공 `dev` 푸시 실행 헤드와 비교한다(two-dot diff).
 
-- **문서 전용**(`README`, `PHILOSOPHY*.md`, `docs/`, `AGENTS.md`, 템플릿, `packages/docs-site/`; `docs_only=true`): `Documentation Checks`(링크, UTF-8, 영어/한국어 쌍, 설치 주장 표 일관성)와 `Documentation Corpus Test`(`docs/`가 바이너리에 컴파일되므로 `horon_agent_docs` 테스트는 여전히 실행)를 돌리고, 사이트 페이지가 바뀌었으면 `Documentation Site`(`sync_docs_site.py --check`, Mintlify 빌드 및 깨진 링크 검사)도 돌린다. 릴리스 빌드, OS 테스트 매트릭스, SDK 잡, `Quality Guardrails`, 구조 성능 게이트는 건너뛴다. 문서 변경과 그 변경이 다시 만든 사이트 페이지는 풀 리퀘스트에서도, 그 `dev` 푸시에서도 이 레인에 남는다.
+- **문서 전용**(`README`, `PHILOSOPHY*.md`, `docs/`, `AGENTS*.md`, 템플릿, `packages/docs-site/`; `docs_only=true`): `Documentation Checks`(링크, UTF-8, 영어/한국어 쌍, 설치 주장 표 일관성)와 `Documentation Corpus Test`(`docs/`가 바이너리에 컴파일되므로 `horon_agent_docs` 테스트는 여전히 실행)를 돌리고, 사이트 페이지가 바뀌었으면 `Documentation Site`(`sync_docs_site.py --check`, Mintlify 빌드 및 깨진 링크 검사)도 돌린다. 릴리스 빌드, OS 테스트 매트릭스, SDK 잡, `Quality Guardrails`, 구조 성능 게이트는 건너뛴다. 문서 변경과 그 변경이 다시 만든 사이트 페이지는 풀 리퀘스트에서도, 그 `dev` 푸시에서도 이 레인에 남는다.
 - **범위 한정 비-Rust 레인:**
   - `.github/workflows/*`(`workflows=true`, `rust=false`)는 `Workflow Lint`(`actionlint`), `Release Automation`, `PowerShell Syntax`를 돌리고 Rust 빌드를 건너뛴다.
   - 단독 TypeScript SDK, Python SDK, npm 런처, 설치 스크립트 수정(`ts_sdk`, `py_sdk`, `npm_pkg`, `install_scripts`이며 `rust=false`)은 일치하는 레인(`TypeScript SDK`, `Python SDK`, `Setup Friction Eval`, `PowerShell Syntax`, `Release Automation`)과 비-Rust `Quality Guardrails` 검사를 돌리고 `Build & Test`, Windows 크로스 검사, `structural-perf`를 건너뛴다.
@@ -251,7 +254,7 @@ python3 scripts/ci/check_headless_graph.py
 
 **문서는 코드를 따른다.** 문서가 설명하는 동작을 바꾸는 변경은 같은 PR 안에서 해당 문서, 한국어 짝, 관련 다이어그램까지 함께 고치고 후속 작업으로 미루지 않는다. 문서가 여전히 예전 동작을 적고 있으면 변경은 끝난 것이 아니다. 해당 페이지를 찾는 방법은 다음과 같다.
 
-1. 바뀐 파일 경로, 심볼, CLI 플래그, 설정 키, 기본값을 모두 검색한다: `rg -n '<path-or-name>' README.md README.ko.md AGENTS.md docs/ packages/docs-site/`. 이름을 적고 있는 페이지가 그 대상을 설명한다.
+1. 바뀐 파일 경로, 심볼, CLI 플래그, 설정 키, 기본값을 모두 검색한다: `rg -n '<path-or-name>' README.md README.ko.md AGENTS.md AGENTS.ko.md docs/ packages/docs-site/`. 이름을 적고 있는 페이지가 그 대상을 설명한다.
 2. 파일 이름을 직접 적지 않았더라도 동작을 설명하는 페이지를 아래 영역 표에서 찾는다.
 3. 찾은 각 문서를 새 코드와 대조해 다시 읽는다(도구·필드·프로필 개수, 프로토콜 마이너 버전, 기본값, `path:line` 포인터, 명령 출력). 현재 시제로 고친다. 변경 이력은 문서가 아니라 PR 본문에 적는다.
 
@@ -261,7 +264,7 @@ python3 scripts/ci/check_headless_graph.py
 |`src/cli/tui_handoff.rs`, `crates/tui/`|`packages/docs-site/reference/runtime/tui.mdx`, `packages/docs-site/images/reference/diagram/02-run-modes.svg`|
 |`src/cli/acp/`, `src/cli/acp.rs`|`packages/docs-site/reference/protocol/acp.mdx`, `packages/docs-site/images/reference/diagram/05-acp-negotiation.svg`|
 |`src/cli/rpc/`|`packages/docs-site/reference/protocol/rpc.mdx`|
-|`crates/harness-api*`, `crates/agent-sdk`, `packages/sdk/`, `src/cli/api_credentials.rs`, `crates/base/src/harness_api.rs`, `crates/config-types/src/harness_api.rs`|`packages/docs-site/reference/protocol/harness-api.mdx`|
+|`crates/harness-api*`, `crates/agent-sdk`, `packages/sdk/`, `src/cli/api_credentials.rs`, `crates/base/src/harness_api.rs`, `crates/config-types/src/harness_api.rs`|`docs/harness-api.md`, `packages/docs-site/reference/protocol/harness-api.mdx`, `packages/docs-site/sdk-typescript.mdx`, `packages/docs-site/sdk-python.mdx`|
 |`crates/app-core/src/server/`|`packages/docs-site/reference/architecture/server.mdx`, `packages/docs-site/reference/runtime/turns.mdx`, `packages/docs-site/images/reference/diagram/03-turn-lifecycle.svg`|
 |`crates/base/src/hosting.rs`, `crates/config-types/src/hosting.rs`, `crates/app-core/src/server/hosted_tenant.rs`, `crates/agent-sdk/src/launch_hosted.rs`, `scripts/hosting/`|`packages/docs-site/reference/architecture/hosting.mdx`|
 |`crates/session-store/`, `crates/storage/`, `[storage] sync`|`packages/docs-site/reference/protocol/session-store.mdx`, `packages/docs-site/reference/architecture/crates.mdx`, `packages/docs-site/images/reference/diagram/06-session-storage.svg`|
@@ -269,13 +272,15 @@ python3 scripts/ci/check_headless_graph.py
 |`crates/extension-*`, `crates/base/src/packages/`, `crates/app-core/src/extensions/`, `src/cli/packages.rs`|`packages/docs-site/reference/runtime/packages.mdx`, 위 "이 빌드가 무엇인가"|
 |`crates/base/src/memory*`, `crates/memory-types/`, `horon memory migrate`, `horon volume`, `src/cli/volume.rs`|`packages/docs-site/reference/runtime/memory.mdx`, `packages/docs-site/reference/runtime/tools.mdx`, `packages/docs-site/reference/architecture/crates.mdx`, `packages/docs-site/reference/architecture/hosting.mdx`|
 |`crates/provider-*`, `crates/base/src/provider*`, `crates/config-types/`|`packages/docs-site/reference/provider/model.mdx`, `packages/docs-site/images/reference/diagram/04-provider-wires.svg`, 위 "이 빌드가 무엇인가"|
+|`crates/tool-types/src/language.rs`, `crates/app-core/src/i18n.rs`, `crates/app-core/src/timezone.rs`, `crates/base/src/effective_settings.rs`, `[display]`|`docs/configuration.md`, `packages/docs-site/reference/protocol/harness-api.mdx`, `packages/docs-site/configuration.mdx`, `packages/docs-site/cli.mdx`, `packages/docs-site/reference/runtime/prompt.mdx`, `packages/docs-site/reference/runtime/tui.mdx`|
 |`crates/irc-core/`, `crates/app-core/src/server/irc/`|`packages/docs-site/reference/runtime/irc.mdx`|
-|`crates/plan/`, `crates/swarm-core/`|`packages/docs-site/reference/runtime/swarm-task-graph.mdx`|
+|`crates/app-core/src/agent/swarm_delegation.rs`, `crates/app-core/src/tool/task.rs`, `crates/app-core/src/tool/task/`, `crates/plan/`, `crates/swarm-core/`|`docs/swarm.md`, `packages/docs-site/tools.mdx`, `packages/docs-site/reference/runtime/prompt.mdx`, `packages/docs-site/reference/runtime/swarm-task-graph.mdx`|
 |승인, 워크스페이스 신뢰, 충돌 번들, `scripts/ci/check_security.sh`|`packages/docs-site/reference/safety/safety.mdx`, `packages/docs-site/reference/safety/security.mdx`|
 |`crates/platform*`, `Cargo.toml`에서 추가·제거·이름 변경된 크레이트|`packages/docs-site/reference/architecture/crates.mdx`, 위 "저장소 구조와 크레이트 경계", `packages/docs-site/images/reference/diagram/01-system-overview.svg`|
 |`.github/workflows/`, `scripts/ci/classify_changes.py`, `scripts/release/`|위 "변경 유형별 CI 게이트"와 "릴리스와 브랜치 동기화", `packages/docs-site/reference/release/`, `packages/docs-site/images/reference/diagram/08-branch-release-flow.svg`|
 |`scripts/perf/`, `benchmark*.yml`, `scripts/perf/structural_budget.json`|`packages/docs-site/reference/performance/benchmark.mdx`, `packages/docs-site/reference/performance/memory.mdx`|
 |`packages/npm/`, `publish-*.yml`|`packages/docs-site/reference/release/npm.mdx`, `packages/docs-site/reference/release/install.mdx`|
+|`packages/magpie-plugins/`, `magpie-plugin-mirror.yml`|그 안의 `README.md`, `packages/docs-site/reference/provider/integrations.mdx`, `docs/providers.md`|
 |"기본값을 유지해야 하는 설정"의 값|그 표와 해당 설정을 설명하는 페이지|
 
 영역마다 `docs/`에 에이전트용 페이지도 있다(`docs/README.md` 목차가 이름을 적는다). 사용자에게 보이는 변경은 그 페이지도 고친다. 같은 규칙이 `README.md`, 이 파일, `packages/docs-site`의 손으로 쓴 가이드에도 적용된다. 문서 수정이 필요 없는 코드 PR은 본문에 그 이유를 적는다.

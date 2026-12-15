@@ -22,11 +22,9 @@ use crate::todo_panel::{TodoPanel, TodoStatusRequest};
 impl App {
     /// Open the model list; the bridge fills it when the catalog answers.
     pub(crate) fn open_models(&mut self) -> Option<Action> {
-        self.picker = Some(Picker::loading(
-            Kind::Models,
-            "Select model",
-            "the harness reported no models",
-        ));
+        let title = crate::i18n::ui(self.language, crate::i18n::UiKey::PickerTitleModels);
+        self.picker =
+            Some(Picker::loading(Kind::Models, title, "the harness reported no models").with_language(self.language));
         Some(Action::Models)
     }
 
@@ -273,11 +271,11 @@ impl App {
     }
 
     pub(crate) fn open_archived_sessions(&mut self) -> Option<Action> {
-        self.picker = Some(Picker::loading(
-            Kind::ArchivedSessions,
-            "Archived sessions",
-            "no archived sessions in this directory",
-        ));
+        let title = crate::i18n::ui(self.language, crate::i18n::UiKey::PickerTitleArchived);
+        self.picker = Some(
+            Picker::loading(Kind::ArchivedSessions, title, "no archived sessions in this directory")
+                .with_language(self.language),
+        );
         Some(Action::ArchivedSessions)
     }
 
@@ -301,11 +299,14 @@ impl App {
     }
 
     pub(crate) fn open_tools(&mut self) -> Option<Action> {
-        self.picker = Some(Picker::loading(
-            Kind::Tools,
-            "Session tools",
-            "no tools are enabled for this session",
-        ));
+        let title = if self.language == horon_agent_tool_types::Language::En {
+            "Session tools"
+        } else {
+            crate::i18n::ui(self.language, crate::i18n::UiKey::PickerTitleTools)
+        };
+        self.picker = Some(
+            Picker::loading(Kind::Tools, title, "no tools are enabled for this session").with_language(self.language),
+        );
         Some(Action::Tools)
     }
 
@@ -451,6 +452,7 @@ impl App {
                 // the stream; the app decides that, not the list.
                 Kind::Models => self.ask_model(&value),
                 Kind::Efforts => self.ask_effort(&value),
+                Kind::Timezones => self.apply_timezone_choice(&value),
                 Kind::Sessions => {
                     let label = picker.selected_label().unwrap_or(value.as_str()).to_string();
                     self.transcript.push_notice(format!("attaching to {label}"));
@@ -511,6 +513,7 @@ impl App {
                     self.open_link(&value);
                     None
                 }
+                Kind::Languages => self.choose_language(&value),
             },
         }
     }
@@ -542,7 +545,15 @@ impl App {
     pub fn attach_session(&mut self, session: AttachedSession, started: bool) {
         let session_id = session.session_id;
         self.description = session.description;
-        self.session_id = Some(session_id.clone());
+        let left = self.session_id.replace(session_id.clone());
+        // The steers typed for the session being left stay with it, and the
+        // end of its running turn says nothing about this one.
+        let left_waiting = if left.as_deref() == Some(session_id.as_str()) {
+            0
+        } else {
+            self.leave_steers(left.as_deref())
+        };
+        self.turn_end = None;
         // A call id is scoped to the session that started it, so neither the
         // job rows nor an open job list may follow the client across.
         self.clear_background_jobs();
@@ -605,8 +616,8 @@ impl App {
         self.model_catalog_generation = self.model_catalog_generation.wrapping_add(1);
         self.model_cycle_pending = None;
         // A steer still in flight is kept: its answer belongs to the session
-        // being left, and its refusal is still worth showing. It stops holding
-        // this session's `esc`, which reads the ids instead of clearing it.
+        // being left (`leave_steers` above), and its refusal is still worth
+        // showing.
         self.provider = None;
         self.tokens = None;
         // The spending belongs to the session left behind: its totals, its
@@ -721,6 +732,13 @@ impl App {
         } else {
             format!("resumed {session_id}")
         });
+        // Said after the redraw, which clears the conversation: the messages
+        // steered into the session left behind are still that session's.
+        if left_waiting > 0 {
+            self.transcript.push_notice(format!(
+                "{left_waiting} message(s) sent into the session you left stay with that session"
+            ));
+        }
     }
 
     /// Point the client at the directory the attached session works in.
@@ -768,7 +786,9 @@ impl App {
                 .push_notice("todo: this harness does not report a list revision; the list is read-only");
         }
         let rows = todo_rows(self.todos.items());
-        self.picker = Some(Picker::new(Kind::Todos, "Todos", rows, "this session has no todos"));
+        let title = crate::i18n::ui(self.language, crate::i18n::UiKey::PickerTitleTodos);
+        self.picker =
+            Some(Picker::new(Kind::Todos, title, rows, "this session has no todos").with_language(self.language));
         None
     }
 

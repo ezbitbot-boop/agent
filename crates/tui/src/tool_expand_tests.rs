@@ -420,6 +420,7 @@ fn an_expanded_call_wraps_inside_the_pane_like_the_preview_does() {
         markdown: false,
         visual_blocks: true,
         charts: true,
+        language: horon_agent_tool_types::Language::En,
     };
     let frame = tool_expand::Frame::new(transcript.expand_state(), &Bindings::default());
     let wrapped = crate::wrap::wrap_rows(crate::item_lines::lines(&Item::Tool(call), &look, Some(&frame)), 40);
@@ -669,14 +670,14 @@ fn a_finished_call_grows_a_held_view_by_the_rows_it_gained() {
     assert!(before > 0, "the view did not hold:\n{held}");
     assert!(!held.contains("new output"), "{held}");
 
-    // The running line gains its head, three preview rows and its marker: four
-    // rows the held view has to be pushed down by, so the rows on screen stay
-    // where the reader left them.
+    // The one-row running line becomes the card: its head, three preview rows,
+    // its marker and its closing row, five rows the held view has to be pushed
+    // down by, so the rows on screen stay where the reader left them.
     app.apply_event(&tool_done("c2", &big_output()));
     let after = draw_at(&mut app, 40, 12);
     assert_eq!(
         app.scroll.offset(),
-        before + 4,
+        before + 5,
         "the rows the finished call gained did not move the held view:\n{after}"
     );
     assert_eq!(
@@ -716,6 +717,7 @@ fn the_key_label_costs_the_line_no_rows_at_any_width() {
             markdown: false,
             visual_blocks: true,
             charts: true,
+            language: horon_agent_tool_types::Language::En,
         };
         let rows = |state: &ExpandState| {
             let frame = tool_expand::Frame::new(state, &bindings);

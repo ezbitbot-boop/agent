@@ -255,7 +255,7 @@ The queue is kept in a per-session file at `<agent data directory>/pending-soft-
 
 - When the server queues a message it also appends it to disk (`crates/app-core/src/server/state.rs:1377-1434`).
 - A cancel request removes only the entries matching `client_ids` from disk (`crates/app-core/src/server/client_lifecycle.rs:4292`). A full cancel empties the file (`:4328`).
-- The agent rewrites the snapshot on every state change (`crates/app-core/src/agent.rs:1642`, `:1648` → `crates/app-core/src/agent/interrupts.rs:264-287`).
+- The agent rewrites the snapshot on every state change (`crates/app-core/src/agent.rs:1557`, `:1564` → `crates/app-core/src/agent/interrupts.rs:264-287`).
 
 Restoring a session reads the on-disk queue into memory (`crates/app-core/src/agent/turn_execution.rs:1393` → `crates/app-core/src/agent/interrupts.rs:192-262`). That read is not destructive. The disk copy is not removed until the first turn commits successfully, so messages are injected exactly once across restarts and retries.
 
@@ -751,7 +751,7 @@ With `--wait-async`, the deadline also covers waiting for background jobs owned 
 
 ## `--resume` behaviour
 
-Passing `--resume` with no value on a bare launch (`horon-agent --resume`) lists saved non-archived sessions on stdout and exits cleanly. Passing `--resume` with no value alongside a subcommand exits with an error directing callers to `horon-agent --resume`.
+Passing `--resume` with no value on a bare launch (`horon --resume`) opens the terminal client's session list for the working directory when the launch hands over to `horon-tui`; otherwise (a pipe, `HORON_NO_TUI`, no `horon-tui`) it lists saved non-archived sessions on stdout and exits cleanly. Passing `--resume` with no value alongside a subcommand exits with an error directing callers to `horon --resume`.
 
 ### Default behaviour
 
@@ -761,6 +761,9 @@ Passing `--resume` with no value on a bare launch (`horon-agent --resume`) lists
   (`src/cli/dispatch.rs:721`).
 - `--resume` can be combined with other global flags. The session resumes in this process, and
   the connected client decides which display shows it.
+- A bare `--resume` with no subcommand opens the terminal client's session list for the working
+  directory when the bare command would hand over to `horon-tui`; otherwise it prints every
+  stored session, one tab-separated row each (`src/cli/dispatch.rs`).
 - `--continue` selects the most recently active non-archived session saved in the resolved working directory, including a directory selected with `-C`. It prints the session ID on stderr unless `--quiet` is set. It fails if no session qualifies and cannot be combined with `--resume` or `--ssh`.
 
 ### Displaying a resumed session

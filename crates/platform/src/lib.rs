@@ -10,7 +10,7 @@ use std::io;
 use std::path::Path;
 use std::process::{Child, Command};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, LazyLock};
+use std::sync::{Arc, LazyLock, OnceLock};
 use std::time::Duration;
 
 use rustls::ClientConfig;
@@ -69,6 +69,20 @@ static TLS_CONFIG: LazyLock<Arc<ClientConfig>> = LazyLock::new(|| {
     TLS_CONFIG_BUILDS.fetch_add(1, Ordering::Relaxed);
     Current::tls_client_config()
 });
+
+static SYSTEM_LOCALE: OnceLock<Option<String>> = OnceLock::new();
+
+/// This host's native OS locale tag (for example `"ko-KR"` or `"en-US"`),
+/// cached once per process so callers never pay repeated FFI or disk reads.
+pub fn system_locale() -> Option<String> {
+    SYSTEM_LOCALE.get_or_init(Current::system_locale).clone()
+}
+
+/// This host's native IANA timezone identifier (for example `"Asia/Seoul"`),
+/// read directly from the operating system without spawning a subprocess.
+pub fn system_timezone() -> Option<String> {
+    Current::system_timezone()
+}
 
 /// The process-wide client TLS configuration.
 ///
@@ -324,5 +338,12 @@ mod tests {
         assert!(Arc::ptr_eq(&first, &second));
         assert_eq!(tls_config_builds(), 1);
         assert_eq!(first.alpn_protocols, vec![b"h2".to_vec(), b"http/1.1".to_vec()]);
+    }
+
+    #[test]
+    fn system_timezone_returns_non_empty_identifier_when_present() {
+        if let Some(zone) = system_timezone() {
+            assert!(!zone.trim().is_empty(), "detected timezone must not be blank");
+        }
     }
 }

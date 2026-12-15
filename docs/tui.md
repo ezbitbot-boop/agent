@@ -6,18 +6,32 @@
 
 | File | Purpose |
 | --- | --- |
-| `<home>/tui.toml` | Settings (`theme`, `symbols`, status line, `transcript.mouse_scroll`, `transcript.charts`, ...) |
+| `<home>/tui.toml` | Settings (`language`, `timezone`, `theme`, `symbols`, status line, `transcript.mouse_scroll`, `transcript.charts`, ...) |
 | `<home>/themes/<name>.json` | Colour themes |
 | `<home>/keybindings.toml` | Remapped keys |
 | `<home>/commands/<name>.md`, `<cwd>/.horon/commands/<name>.md` | Your own slash commands (`$1`..`$9`, `$ARGUMENTS`) |
+
+## Herdr
+
+In a local Herdr session, the TUI includes `herdr-plugin`. It builds a short `project/topic` title from an accepted prompt and local paths without an extra model call. A manual session name or saved label takes priority. The first detected work area stays with the session across resumes. While attached, the TUI publishes `area`, `name`, `session` and `pid` in `$HORON_HOME/herdr-plugin/work-area/<terminal>.json`. `--no-title` or `title.enabled = false` disables naming and area publication independently of status reports.
+
+In herdr-core, a single-terminal tab with `herdr.tab` and `herdr.space` labels follows the session title. Rename the tab to take control and clear its name to resume automatic updates. The plugin checks the document version before writing and leaves split tabs and Ovis layouts alone. Original Herdr v0.9.5 has no version check for tab renames, so the TUI updates the window title and leaves its tab labels alone.
+
+Run `horon` in a Herdr terminal. The TUI reports activity, approvals, questions, completion and failures automatically. Herdr decides when to show a notification or play a sound. In herdr-core, check the current state with `hc get <terminal-id>`. In the original Herdr, the TUI reports to the pane socket. Neither requires a Horon plugin.
+
+To opt out, set `terminal.program_status = false` in `tui.toml` or `HORON_TUI_TERMINAL_PROGRAM_STATUS=false` for one launch. The separate `terminal.progress` setting controls the terminal progress bar.
 
 ## Keys
 
 | Keys | Action |
 | --- | --- |
 | `enter`, `alt+s` / `shift+enter`, `alt+enter`, `ctrl+j` | Send / new line. With `editor.submit_on_enter = false`, plain Enter inserts a newline. Use `alt+s` to send or reopen `/settings`. |
-| `esc` | Send queued messages into the running turn; with none queued, interrupt it |
-| `ctrl+c` | Copy the mouse selection when there is one; otherwise cancel the turn, or leave when idle |
+| `enter` during a turn | Steer: the message goes in now and the turn reads it after the running tool calls or when the model stops |
+| `ctrl+q`, `ctrl+enter`, or a draft starting with `=>` | Queue a follow-up for when the turn ends; a `=>` numbered list queues one message per item |
+| empty `enter` during a turn | Stop the turn and deliver the queued messages now |
+| `esc` | Stop the running turn; queued messages go back to the editor |
+| `alt+up` | Take the newest queued message back into the editor |
+| `ctrl+c` | Copy the mouse selection when there is one (in the `/session` panel, the panel's selection); otherwise cancel the turn, or leave when idle |
 | `ctrl+d` | Leave when the draft is empty |
 | `alt+r` | Continue the last failed turn |
 | `shift+tab` | Next reasoning effort for this session (the status line changes at once) |
@@ -45,14 +59,15 @@
 | --- | --- |
 | Change model | `/model [name]` or `/switch [name]` |
 | Effort | `/effort [level]` |
-| Session details panel (id, folder, model, messages, tokens) | `/session` (`esc` closes it) |
+| Session details panel (id, session file, folder, model, messages, tokens) | `/session` (drag then `ctrl+c` copies a selection, `c` copies the whole report, `esc` closes it) |
 | Delete this session and start a new one | `/session delete` |
-| Other sessions | `/resume [id]`, `/new`, `/fork`, `/archived`, `/rename <title>`, `/pin`, `/unpin` |
+| Resume a session | `/resume` lists main sessions only. Use `/swarm` for swarm workers or `/resume <id>` to open a child directly. |
+| Other sessions | `/new`, `/fork`, `/archived`, `/rename <title>`, `/pin`, `/unpin` |
 | Context | `/compact`, `/clear-context`, `/clear` (pane only) |
 | Retry a failed turn | `/retry` |
-| Update horon without leaving (running turns finish first; the client reconnects) | `/update` |
-| Background work, children, todos, resources | `/jobs`, `/swarm`, `/todo`, `/resources` (tool-spawned processes with CPU and resident memory) |
-| Queue, artifacts, notes, links | `/queue` (edit, remove, or reorder queued messages), `/artifact [id]` (list or open in `$VISUAL`/`$EDITOR`), `/note [action]`, `/links` |
+| Install the latest release while keeping sessions connected. Restart the client to use the new TUI. | `/update` |
+| Background work, children, IRC, todos, resources | `/jobs`, `/swarm`, `/irc [status\|peers\|allow\|deny\|revoke\|policy]`, `/todo`, `/resources` (tool-spawned processes with CPU and resident memory) |
+| Queue, artifacts, notes, links | `/queue` (edit, remove, or reorder queued follow-ups), `/artifact [id]` (list or open in `$VISUAL`/`$EDITOR`), `/note [action]`, `/links` |
 | A side question that does not touch the session | `/side <question>` (alias `/btw`, supports `--at <id>`) |
 | Copy, voice, session replay | `/copy [last\|code]`, `/voice`, `/live`, `/record [path]`, `/replay [path]` |
 | Tokens | `/stats` |
@@ -60,23 +75,28 @@
 | Export | `/export <path>` (offline HTML) |
 | Skills, tools, MCP | `/skills`, `/tools`, `/mcp` |
 | Literal slash or local shell | `//text` sends literal `/text`; `!command` runs a local shell command and keeps output in the transcript; `!!command` runs locally without keeping output and stops after 10 s (neither `!` form is sent to the model or daemon) |
+| Language | `/language [auto\|en\|ko\|jp\|zh\|es]` (switches UI and agent responses immediately; aliases `ja -> jp`, `cn -> zh`; `auto` detects OS locale with `en` fallback) |
 | Help | `/help [command]`, `/settings` |
-| Leave | `/quit`, `/exit` |
+| Timezone | `/timezone [auto\|<IANA>\|status\|reset]` (alias `/tz`; bare opens the searchable picker; syncs with the daemon immediately) |
+| Change only the daemon session | `/tz session Asia/Seoul` to override, `/tz session clear` to use the global setting again. `/tz reset` saves `auto` globally. |
+| Leave | `/quit`, `/exit`; the shell then shows `Resume this session with` and `horon --resume <id>` for a session that has messages |
 
-A skill runs with `/<name> <task>` or `/skill:<name> <task>`. A draft can carry several skills: each one taken from the popup becomes a `✦ name` block on the first line, and `/skill:` typed anywhere in the draft opens the skill list. `/skill:a /skill:b <task>` reads both skills.
+A skill runs with `/<name> <task>` or `/skill:<name> <task>`. A draft can carry several skills, anywhere in it: `/skill:` typed anywhere opens the skill list, and the chosen skill is written where it was typed and drawn there as a `✦skill:name` block (`backspace` right after it removes the whole block). Sending moves every listed address to the start of the line, so `/skill:a /skill:b <task>` and `fix /skill:a this /skill:b` both read the two skills.
 
-Typing a command name and a space lists the values its argument takes: models for `/model` and `/switch`, levels for `/effort`, and the fixed words of commands such as `/plan`, `/memory`, `/fast`, `/autoreview`, `/remote`, `/overnight`, `/mcp` and `/swarm`. The cursor starts on the value in force, and the chosen row is marked `▸`, as in the pickers. Other spellings the server accepts (`enable`, `show`, `priority`, `rm`) appear once you type. A word followed by `<value>` leaves a space for that value; one followed by `[value]` can be sent as is. A list longer than eight rows ends with a count such as `↓ 16 more · 1/23`. `/goal` takes free text and opens no list.
+Typing a command name and a space lists the values its argument takes: models for `/model` and `/switch`, levels for `/effort`, languages for `/language`, and the fixed words of commands such as `/plan`, `/memory`, `/fast`, `/autoreview`, `/remote`, `/overnight`, `/mcp`, `/swarm` and `/irc`. The cursor starts on the value in force, and the chosen row is marked `▸`, as in the pickers. Other spellings the server accepts (`enable`, `show`, `priority`, `rm`) appear once you type. A word followed by `<value>` leaves a space for that value; one followed by `[value]` can be sent as is. A list longer than eight rows ends with a count such as `↓ 16 more · 1/23`. `/goal` takes free text and opens no list.
 
 Typing `@` or `~/` at the start of a word opens a list of files and folders: `@word` searches the workspace (skipping what `.gitignore` hides), `@dir/` and `~/dir/` list a folder. `tab` or `enter` takes a row; a folder stays open, a file closes the mention with a space.
 
 ## Transcript behavior
 
-- Tool calls are cards titled by their intent; a skill read shows as `✓ Read skill://<name>`. Card text keeps two blank columns from each edge, and blocks are separated by one blank row.
+- Tool calls are cards titled by their intent; a skill read shows as `✓ Read skill://<name>`. A running call with nothing to show yet (a `wait`) is one line, `◐ <title> · running`, until its result turns it into a card. Card text keeps two blank columns from each edge, and blocks are separated by one blank row.
 - Tabs in tool output become spaces and other control characters are dropped, so card edges stay aligned.
 - The wheel moves one row per event; events that arrive before the next frame are drawn together.
 - A left-button drag selects conversation text. The selection follows the text when you scroll, dragging past the top or bottom edge scrolls that way, and `ctrl+c` (or `cmd+c` where the terminal passes it) copies it, including rows scrolled off screen. Releasing the button copies nothing.
 - The status line shows model, effort, context use (`8%|1M`), tokens and the session's average output speed (`tok/s`).
-- Independent `task` children appear in a panel with their latest tool, progress, and result or failure. Up to three rows are visible. Ask the agent to read `agent://<session_id>` for a full answer or cancel an active job with `wait action="cancel" task_id="…"`. Switching sessions clears the panel.
+- The `Todos` panel disappears when every item is complete or cancelled. Use `/todo` to see the full list or reopen an item.
+- The `Subagents` panel shows up to three queued or running `task` children and their latest tools. Each row disappears on completion, failure or cancellation. The panel closes when the last child finishes or you switch sessions. Ask the agent to read `agent://<session_id>` for a saved answer or cancel an active job with `wait action="cancel" task_id="…"`.
+- Incoming IRC messages surface a system notice attributing the sender (`[IRC ← …]` for internal subagents/swarm peers, `[IRC external ← …]` for consented external sessions).
 - While this session's tools run processes, the status line also shows each tool's share of the whole machine, CPU then memory (`bash 31%/4% · eval 2%/1%`); `/resources` lists every process. Shared MCP servers, language servers and the daemon itself are not counted.
 - Each turn you start ends with one dim line, `TPS 145.8 tok/s. Cache hit 99.6%, 14.5s`: the turn's output speed from first to last streamed token, the share of its prompt tokens read from the provider's cache, and its whole duration, tools included. A figure that was not measured is left out (speed needs 500 ms of streaming). `transcript.turn_usage = false` hides the line.
 - Completed GFM Markdown tables draw with aligned column widths, and numeric comparison tables automatically add a chart underneath (`multiples` scaled per panel, `paired`, `grouped`, `bar`, `diverging`, `share`, `progress`, `line`, with a sweep headline, colour legend and `best` markers; incomplete streaming tables stay as source, and `transcript.charts = false` keeps the aligned table while hiding charts).
@@ -85,4 +105,4 @@ Typing `@` or `~/` at the start of a word opens a list of files and folders: `@w
 
 ## Limits
 
-Below 20×6 cells the client preserves the draft and ignores input. An approval can use the whole screen. If the action and choices still do not fit, enlarge the terminal before answering. It exits `1` on a pipe. Restored sessions redraw their recent history; older compacted parts are read with `history://current`.
+Below 20×6 cells the client preserves the draft and ignores input. An approval can use the whole screen. If the action and choices still do not fit, enlarge the terminal before answering. It exits `1` on a pipe. Restored sessions (`horon --resume <id>`, `/resume <id>`) redraw their whole stored history; older compacted parts are read with `history://current`.

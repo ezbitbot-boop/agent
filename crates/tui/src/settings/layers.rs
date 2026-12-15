@@ -342,6 +342,12 @@ impl LayerSet {
     /// supply an exact environment without touching the process's.
     pub fn resolve(&self, env: impl Fn(&str) -> Option<String>) -> (Settings, Vec<String>) {
         let mut settings = Settings::defaults();
+        // Apply the host default below all file layers, including explicit false.
+        if crate::herdr::Host::detect(&env).is_some()
+            && let Some(entry) = settings.entries.get_mut("terminal.program_status")
+        {
+            entry.value = SettingValue::Bool(true);
+        }
         let mut warnings = Vec::new();
         for layer in &self.layers {
             let provenance = Provenance::File {
@@ -352,7 +358,27 @@ impl LayerSet {
         }
         for setting in registry::REGISTRY {
             if let Some(raw) = env(setting.env) {
-                apply_env(&mut settings.entries, setting, &raw, &mut warnings);
+                apply_env(&mut settings.entries, setting, setting.env, &raw, &mut warnings);
+            } else if setting.id == "language"
+                && let Some(raw) = env("HORON_AGENT_LANGUAGE")
+            {
+                apply_env(
+                    &mut settings.entries,
+                    setting,
+                    "HORON_AGENT_LANGUAGE",
+                    &raw,
+                    &mut warnings,
+                );
+            } else if setting.id == "timezone"
+                && let Some(raw) = env("HORON_AGENT_TIMEZONE")
+            {
+                apply_env(
+                    &mut settings.entries,
+                    setting,
+                    "HORON_AGENT_TIMEZONE",
+                    &raw,
+                    &mut warnings,
+                );
             }
         }
         (settings, warnings)
@@ -599,10 +625,22 @@ fn convert(setting: &SettingSpec, value: &Value) -> Result<SettingValue, String>
     };
     match (setting.kind, value) {
         (SettingKind::Bool, Value::Boolean(value)) => Ok(SettingValue::Bool(*value)),
-        (SettingKind::Text, Value::String(value)) => Ok(SettingValue::Str(value.clone())),
+        (SettingKind::Text, Value::String(value)) => {
+            if setting.id == "timezone" {
+                horon_agent_tool_types::TimezoneSetting::parse_strict(value)
+                    .map(|parsed| SettingValue::Str(parsed.as_str().to_string()))
+                    .map_err(|err| format!("{} {err}", setting.id))
+            } else {
+                Ok(SettingValue::Str(value.clone()))
+            }
+        }
         (SettingKind::Number, Value::Integer(value)) => Ok(SettingValue::Number(*value)),
         (SettingKind::Enum(values), Value::String(value)) => {
-            if values.contains(&value.as_str()) {
+            if setting.id == "language" {
+                horon_agent_tool_types::LanguageSetting::parse_strict(value)
+                    .map(|parsed| SettingValue::Str(parsed.as_str().to_string()))
+                    .map_err(|err| format!("{} {err}", setting.id))
+            } else if values.contains(&value.as_str()) {
                 Ok(SettingValue::Str(value.clone()))
             } else {
                 Err(mismatch())
@@ -637,6 +675,7 @@ fn toml_type(value: &Value) -> &'static str {
 fn apply_env(
     entries: &mut BTreeMap<&'static str, ResolvedValue>,
     setting: &SettingSpec,
+    env_name: &'static str,
     raw: &str,
     warnings: &mut Vec<String>,
 ) {
@@ -646,11 +685,11 @@ fn apply_env(
                 setting.id,
                 ResolvedValue {
                     value,
-                    provenance: Provenance::Env { name: setting.env },
+                    provenance: Provenance::Env { name: env_name },
                 },
             );
         }
-        Err(reason) => warnings.push(format!("{reason} (from {}); keeping the lower value", setting.env)),
+        Err(reason) => warnings.push(format!("{reason} (from {env_name}); keeping the lower value")),
     }
 }
 
@@ -661,10 +700,22 @@ fn parse_env(setting: &SettingSpec, raw: &str) -> Result<SettingValue, String> {
             "0" | "false" | "no" | "off" => Ok(SettingValue::Bool(false)),
             other => Err(format!("{} expects a boolean, found `{other}`", setting.id)),
         },
-        SettingKind::Text => Ok(SettingValue::Str(raw.to_string())),
+        SettingKind::Text => {
+            if setting.id == "timezone" {
+                horon_agent_tool_types::TimezoneSetting::parse_strict(raw)
+                    .map(|parsed| SettingValue::Str(parsed.as_str().to_string()))
+                    .map_err(|err| format!("{} {err}", setting.id))
+            } else {
+                Ok(SettingValue::Str(raw.to_string()))
+            }
+        }
         SettingKind::Enum(values) => {
             let value = raw.trim();
-            if values.contains(&value) {
+            if setting.id == "language" {
+                horon_agent_tool_types::LanguageSetting::parse_strict(value)
+                    .map(|parsed| SettingValue::Str(parsed.as_str().to_string()))
+                    .map_err(|err| format!("{} {err}", setting.id))
+            } else if values.contains(&value) {
                 Ok(SettingValue::Str(value.to_string()))
             } else {
                 Err(format!(

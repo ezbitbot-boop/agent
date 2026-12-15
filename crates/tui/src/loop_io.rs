@@ -62,7 +62,16 @@ pub(crate) fn drain_events(app: &mut App) -> Redraw {
         let previously_changed = changed;
         changed = Redraw::Immediate;
         match delivery {
+            Incoming::PromptAccepted { session_id, text } => {
+                if let Some(plugin) = &app.herdr {
+                    plugin.prompt(&session_id, text);
+                }
+                changed = previously_changed;
+            }
             Incoming::Event(event) => {
+                if let Some(plugin) = &mut app.herdr {
+                    plugin.event(&event);
+                }
                 if let ApiEvent::SessionRenamed {
                     session_id,
                     display_title,
@@ -89,7 +98,11 @@ pub(crate) fn drain_events(app: &mut App) -> Redraw {
             Incoming::SendFailed { text, message, lost } => app.send_failed(&text, &message, lost),
             Incoming::Info(message) => app.transcript.push_notice(message),
             Incoming::SessionInfo(report) => {
-                app.info = Some(crate::overlays::info::InfoOverlay::new("Session Info", report));
+                // The panel covers the conversation, so a range marked there
+                // must not answer the panel's own copy key.
+                app.selection = None;
+                app.info =
+                    Some(crate::overlays::info::InfoOverlay::new("Session Info", report).with_language(app.language));
             }
             Incoming::Context(report) => app.transcript.push_context(*report),
             Incoming::Report(report) => app.transcript.push_report(*report),
@@ -146,10 +159,16 @@ pub(crate) fn drain_events(app: &mut App) -> Redraw {
                 reason,
                 jobs,
             } => app.job_cancelled(&call_id, accepted, reason.as_deref(), jobs),
-            // The answer names the text it settles, so a steer the client no
-            // longer holds is dropped rather than restored into another turn.
-            Incoming::Steered { text } => app.steered(&text),
-            Incoming::SteerFailed { text, message } => app.steer_failed(&text, &message),
+            // The answers name the ids they settle, so a steer the client no
+            // longer holds changes nothing (`app::steering`).
+            Incoming::Steered { id, tracked } => app.steer_accepted(&id, tracked),
+            Incoming::SteerFailed { id, message, lost } => app.steer_refused(&id, &message, lost),
+            Incoming::Withdrawn {
+                cancelled,
+                not_queued,
+                purpose,
+            } => app.withdrawn(&cancelled, &not_queued, purpose),
+            Incoming::WithdrawFailed { ids, message, .. } => app.withdraw_failed(&ids, &message),
             Incoming::Attached { session, working_dir } => {
                 // Read before the attach so the notice names what happened: the
                 // same answer covers a resumed session and one just created.
@@ -159,6 +178,9 @@ pub(crate) fn drain_events(app: &mut App) -> Redraw {
                 // it against.
                 let origin = app.take_pending_fork();
                 let branch = session.session_id.clone();
+                if let Some(plugin) = &mut app.herdr {
+                    plugin.attach(&session.session_id, working_dir.as_deref(), session.title.clone());
+                }
                 app.attach_session(*session, started);
                 if let Some(origin) = origin {
                     app.forked_from(origin, &branch);
@@ -182,7 +204,16 @@ pub(crate) fn drain_events(app: &mut App) -> Redraw {
                 session,
                 working_dir,
                 replaced,
-            } => app.reconnected(*session, working_dir, replaced),
+            } => {
+                if let Some(plugin) = &mut app.herdr {
+                    plugin.attach(
+                        &session.session_id,
+                        working_dir.as_deref().or(app.cwd.as_deref()),
+                        session.title.clone(),
+                    );
+                }
+                app.reconnected(*session, working_dir, replaced);
+            }
         }
     }
     changed
@@ -191,12 +222,18 @@ pub(crate) fn drain_events(app: &mut App) -> Redraw {
 /// Send what the loop owes the harness on this pass; `true` when an action
 /// went out, which changes the screen.
 ///
-/// A message typed during a turn waits for that turn, and this is the one place
-/// it is sent, right after the event that ended the turn. A model cycle pressed
-/// before the catalog was known walks once the answer is in. The `resources`
-/// reading is asked for on its own clock and changes nothing until it answers.
+/// A follow-up typed during a turn waits for that turn, and this is the one
+/// place it is sent, right after the event that ended the turn. Requests an
+/// event produced (taking steers back, sending them again) leave first, so a
+/// follow-up never overtakes them. A model cycle pressed before the catalog was
+/// known walks once the answer is in. The `resources` reading is asked for on
+/// its own clock and changes nothing until it answers.
 pub(crate) fn dispatch_owed(app: &mut App, commands: &std::sync::mpsc::Sender<Command>) -> bool {
     let mut sent = false;
+    while let Some(action) = app.outbox.pop_front() {
+        dispatch(app, commands, action);
+        sent = true;
+    }
     if let Some(action) = app.take_queued() {
         dispatch(app, commands, action);
         sent = true;
@@ -207,6 +244,19 @@ pub(crate) fn dispatch_owed(app: &mut App, commands: &std::sync::mpsc::Sender<Co
     }
     if let Some(action) = app.take_catalog_request() {
         dispatch(app, commands, action);
+        sent = true;
+    }
+    if !app.disconnected
+        && let Some(code) = app.pending_language_sync.take()
+    {
+        dispatch(
+            app,
+            commands,
+            Action::Runtime {
+                command: horon_agent_sdk::RuntimeCommand::Language,
+                arguments: vec!["global".to_string(), code],
+            },
+        );
         sent = true;
     }
     let shown = app.statusline.shows(crate::statusline::SegmentId::Resources) && !app.disconnected;
@@ -230,12 +280,26 @@ pub(crate) fn dispatch(app: &mut App, commands: &std::sync::mpsc::Sender<Command
             let images = app.attachments.images_for(&text);
             Command::Text(text, images)
         }
-        // A queued message keeps its images when it joins the running turn:
-        // the markers in the text name them exactly as in a send.
-        Action::Steer(text) => {
+        // A steered message keeps its images: the markers in the text name
+        // them exactly as in a send.
+        Action::Steer { id, text, session_id } => {
             let images = app.attachments.images_for(&text);
-            Command::Steer(text, images)
+            Command::Steer {
+                session_id,
+                id,
+                text,
+                images,
+            }
         }
+        Action::Withdraw {
+            ids,
+            purpose,
+            session_id,
+        } => Command::Withdraw {
+            session_id,
+            ids,
+            purpose,
+        },
         Action::Cancel => Command::Cancel,
         Action::Retry => Command::Retry,
         Action::CancelBackgroundTerminal(call_id) => Command::CancelBackgroundTerminal(call_id),
@@ -529,23 +593,43 @@ pub(crate) fn flush_copy(app: &mut App, out: &mut impl std::io::Write, env: impl
         return false;
     };
     if let Err(refusal) = clipboard::support(&env) {
-        app.warn(format!(
+        let message = format!(
             "copy: {}; {} stays on screen to select with the terminal",
             refusal.reason(),
             request.label
-        ));
+        );
+        note_on_panel(app, &message);
+        app.warn(message);
         return true;
     }
     let prepared = clipboard::prepare(&request.text);
     let Some(sequence) = clipboard::sequence(&prepared) else {
-        app.warn(format!("copy: {} holds nothing to copy", request.label));
+        let message = format!("copy: {} holds nothing to copy", request.label);
+        note_on_panel(app, &message);
+        app.warn(message);
         return true;
     };
     match clipboard::write(out, &sequence) {
-        Ok(()) => app.transcript.push_notice(copy_notice(&request.label, &prepared)),
-        Err(error) => app.warn(format!("copy: the terminal did not take the sequence: {error}")),
+        Ok(()) => {
+            let notice = copy_notice(&request.label, &prepared);
+            note_on_panel(app, &notice);
+            app.transcript.push_notice(notice);
+        }
+        Err(error) => {
+            let message = format!("copy: the terminal did not take the sequence: {error}");
+            note_on_panel(app, &message);
+            app.warn(message);
+        }
     }
     true
+}
+
+/// Repeat a copy's outcome in the `/session` panel's footer while it is open:
+/// the conversation line that reports it is hidden under the panel.
+fn note_on_panel(app: &mut App, message: &str) {
+    if let Some(info) = app.info.as_mut() {
+        info.set_note(message);
+    }
 }
 
 /// The line the transcript keeps after a copy left the client.

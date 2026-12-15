@@ -20,12 +20,14 @@ pub mod ipc;
 #[path = "../../platform-linux/src/unix_term.rs"]
 mod unix_term;
 
+mod locale;
 mod memory;
 mod process_usage;
 mod resources;
 #[path = "../../platform-linux/src/signal.rs"]
 pub mod signal;
 pub mod term;
+mod timezone;
 mod tls;
 pub mod watch;
 mod working_dirs;
@@ -267,6 +269,14 @@ impl PlatformAdapter for Adapter {
     fn user_config_home() -> Option<PathBuf> {
         // macOS keeps application support outside the dotfile namespace.
         std::env::var_os("HOME").map(|home| PathBuf::from(home).join("Library/Application Support"))
+    }
+
+    fn system_locale() -> Option<String> {
+        locale::system_locale()
+    }
+
+    fn system_timezone() -> Option<String> {
+        timezone::system_timezone()
     }
 
     fn atomic_replace(from: &Path, to: &Path) -> io::Result<()> {

@@ -23,7 +23,7 @@ terminal grows back.
 | `horon api-bridge` | Harness API for SDK clients on a Unix socket or Windows named pipe (`HORON_AGENT_API_SOCKET`), with optional bearer-authenticated `--api-bind <IP:PORT>` TCP listener (`alias: api`). |
 | `horon acp` | ACP v1/v2 adapter on stdio for editors. |
 | `horon rpc` | stdio JSONL RPC adapter for a host program that owns the process: one JSON command per line in, one frame per line out. `--mode rpc` selects the same adapter. |
-| `horon server start\|reload\|stop\|promote` | Manage the daemon. Prefer `reload` after an upgrade: it hands live sessions to a freshly exec'd server instead of dropping them. `stop` requires `--force`. |
+| `horon server start\|reload\|stop\|promote` | Manage the daemon. `reload --when-idle` waits for clients and work to finish. A plain `reload` restarts immediately and clients reconnect. `stop` requires `--force`. |
 
 `api-bridge` listens as `horon-agent-api.sock` in the runtime directory, which is
 `HORON_AGENT_RUNTIME_DIR` when set, else `XDG_RUNTIME_DIR`, else the platform's
@@ -41,6 +41,7 @@ These flags apply across commands (including bare `horon`, `run`, `repl`, `serve
 | Flag | What it sets |
 | --- | --- |
 | `-m/--model <ID>`, `--provider-profile <NAME>`, `-p/--provider <ID>` | Model id, `[providers.<name>]` profile, or built-in provider id. |
+| `--language <CODE>`, `--timezone <IANA>` (alias `--tz`) | Set response language and timezone for this launch. Both accept `auto`. See [configuration](/configuration#language-and-timezone). |
 | `--tool-profile <PROFILE>`, `--tools <LIST>`, `--disabled-tools <LIST>`, `--disable-base-tools`, `--mcp-tools <auto\|eager\|deferred>` | Tool profile (`core`, `full`, `acp`, `minimal`/`lite`, `none`), per-launch tool allow/deny lists, and MCP exposure mode. |
 | `--role <NAME=MODEL>`, `--prewalk <INTO>`, `--no-prewalk` | Override a model role (`plan`, `aux`, `judge`, `image`, `default`) or one-shot prewalk target for this launch. |
 | `--rules <PATTERNS>`, `--no-rules`, `--skills <PATTERNS>`, `--no-skills`, `--no-context-files` | Filter or disable native Markdown rules, skills, or project context files. |
@@ -107,8 +108,9 @@ and a session a running daemon has open is refused.
 
 | Command | What it does |
 | --- | --- |
+| `horon setup [--check] [--json] [--yes] [--lsp]` | Check the interactive client, a model provider, git, Python 3.10+ and the Linux clipboard reader, and install missing packages with the platform package manager after one confirmation. `--lsp` adds language servers; `--check` and `--json` only report and exit `1` when a required item is missing. See [Install](/install#horon-setup). |
 | `horon install-release --assets <dir> --agent-version <version>` | Verify and install a downloaded release. `--source-binary <path>` installs a local build through the same path. |
-| `horon update` | Update horon-agent to the latest version. |
+| `horon update` | Install the latest release and keep existing sessions connected. The server switches after all clients and work finish. Older servers pick up the release on their next start. |
 | `horon version [--json]` | Build and version information. |
 | `horon completions bash\|zsh\|fish` | Prints a shell completion script for `horon` on stdout. |
 | `horon changelog [VERSION] [--json]` | Show release notes for a version without updating (read-only). |
@@ -122,7 +124,7 @@ and a session a running daemon has open is refused.
 | `horon memory list\|search\|export\|import\|stats\|migrate [--dry-run]` | Stored memories: list them by scope and tag, search, export (masking recognizable credentials and writing `0o600` with `O_NOFOLLOW`), import a JSON file, print statistics, or migrate legacy memory files. |
 | `horon preview <read\|agentgrep\|web_search> <json>` | Run one read-only built-in locally without a model or session. |
 | `horon diagnostics <files...>` | List language-server diagnostics before edits, or delegate selected ones (`--select` with `--delegate`). |
-| `horon config show [--json] \| check [--json] \| get <key> \| set <key> <value>` | `show` inspects effective configuration (read-only). `check` validates `config.toml` (applying one-time legacy `swarm_spawn_mode` migration) and exits `1` on malformed TOML, unknown keys, or an unknown `[provider] default_provider`. `get` reads one allow-listed effective key; `set` persists a writable key such as `memory.backend` in `config.toml`. |
+| `horon config show [--json] \| check [--json] \| get <key> \| set <key> <value>` | `show` inspects effective configuration (read-only). `check` validates `config.toml` (applying one-time legacy `swarm_spawn_mode` migration) and exits `1` on malformed TOML, unknown keys, invalid language or timezone, or an unknown `[provider] default_provider`. `get` reads one allow-listed effective key; `set` persists a writable key such as `language`, `timezone` or `memory.backend` in `config.toml`. |
 | `horon images ...` | List generated images of a session or copy one (read-only). |
 | `horon volume ...` | Back up, restore, and delete this user's data volume. |
 | `horon agents` | Inspect named agent definitions without starting a session. |

@@ -451,7 +451,12 @@ impl Agent {
 
     pub fn set_subagent_model(&mut self, model: Option<String>) -> Result<()> {
         self.session.subagent_model = model;
-        crate::tool::bind_task_parent(&self.session, &self.provider, self.persistent_runtime);
+        crate::tool::bind_task_parent(
+            &self.session,
+            &self.provider,
+            self.persistent_runtime,
+            &self.soft_interrupt_queue,
+        );
         self.log_env_snapshot("set_subagent_model");
         self.save_session()?;
         Ok(())
@@ -498,6 +503,13 @@ impl Agent {
 
     pub fn archived_state(&self) -> Result<Option<bool>> {
         self.session.archived_state()
+    }
+
+    pub(crate) fn accepts_initial_title(&self) -> bool {
+        self.session.parent_id.is_none()
+            && !self.inline_output_tap
+            && self.session.custom_title.is_none()
+            && !(self.session.saved && self.session.save_label.is_some())
     }
 
     pub fn rename_session_title(&mut self, title: Option<String>) -> Result<String> {

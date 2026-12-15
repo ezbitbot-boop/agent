@@ -69,6 +69,21 @@ pub enum RuntimeCommand {
     /// waiting for the session's turn, so a client can read it while a tool is
     /// running, which is when it matters.
     Resources,
+    /// Inspect or manage IRC peers and external cross-session permissions.
+    ///
+    /// Answered lock-free without waiting for an active turn so operators can
+    /// inspect peers or grant/revoke external IRC access at any time.
+    Irc,
+    /// Inspect or change the UI and agent response language (`en`, `ko`, `jp`, `zh`, `es`).
+    ///
+    /// Answered lock-free so language changes take effect immediately from the
+    /// next turn without waiting for an active turn to finish.
+    Language,
+    /// Inspect or change the IANA timezone (`auto` or e.g. `Asia/Seoul`).
+    ///
+    /// Answered lock-free so timezone changes take effect immediately from the
+    /// next turn without waiting for an active turn to finish.
+    Timezone,
 }
 
 /// How one package command runs.

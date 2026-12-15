@@ -14,6 +14,7 @@ pub mod app;
 mod artifact;
 pub mod attachments;
 pub mod chart;
+mod cli_args;
 mod clipboard;
 pub mod commands;
 pub mod context;
@@ -23,7 +24,11 @@ mod fuzzy;
 pub mod gallery;
 mod git_review;
 pub mod help;
+mod herdr;
+#[path = "../../../packages/herdr-plugin/mod.rs"]
+mod herdr_plugin;
 pub mod history;
+pub mod i18n;
 pub mod input;
 mod item_lines;
 pub mod keyboard;
@@ -42,6 +47,7 @@ pub mod prompts;
 pub mod recording;
 pub mod report;
 mod resources;
+mod resume_hint;
 pub mod scroll;
 pub mod sdk_bridge;
 mod selection;
@@ -53,6 +59,7 @@ mod subagent;
 mod suggestions;
 mod terminal;
 pub mod theme;
+pub mod timezone;
 mod title;
 pub mod todo_panel;
 mod tool_expand;
@@ -103,6 +110,10 @@ mod input_tests;
 #[cfg(test)]
 #[path = "app_settings_tests.rs"]
 mod app_settings_tests;
+
+#[cfg(test)]
+#[path = "language_tests.rs"]
+mod language_tests;
 
 #[cfg(test)]
 #[path = "scroll_tests.rs"]
@@ -173,171 +184,8 @@ use crate::theme::Symbols;
 #[cfg(test)]
 use crate::transcript::Item;
 
+pub use cli_args::{Args, connect_options};
 pub use help::USAGE;
-
-/// Parsed command line.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Args {
-    /// Socket to connect to instead of the resolved default.
-    pub socket: Option<std::path::PathBuf>,
-    /// Existing session to attach to instead of creating one.
-    pub session: Option<String>,
-    /// Objective and token ceiling for a new session.
-    pub goal: Option<String>,
-    pub goal_budget: Option<u64>,
-    /// Start the new session in read-only plan mode.
-    pub plan: bool,
-    /// Working directory for a session this client creates.
-    pub cwd: Option<std::path::PathBuf>,
-    /// Extra workspace directories for the attached session, in the order given.
-    pub add_dirs: Vec<std::path::PathBuf>,
-    /// Extra settings files, applied in the order given.
-    pub config: Vec<std::path::PathBuf>,
-    /// Gallery scene to preview instead of connecting, if the flag was given.
-    ///
-    /// `--gallery` alone resolves to [`gallery::FIRST`], so the field carries
-    /// the scene either way and `run` has one branch to take.
-    pub gallery: Option<String>,
-    /// Motion preset for this launch, over every settings file.
-    pub motion: Option<settings::MotionMode>,
-    /// Spinner interval for this launch, in milliseconds.
-    pub spinner_interval: Option<i64>,
-    /// Frame limit for this launch, in frames a second.
-    pub max_fps: Option<i64>,
-    /// Start with the model's reasoning hidden, whatever the setting says.
-    pub hide_thinking: bool,
-    /// Leave the terminal window title alone for this launch.
-    pub no_title: bool,
-    /// Print the version and exit.
-    pub version: bool,
-    /// Print the usage and exit.
-    pub help: bool,
-}
-
-impl Args {
-    /// Parse the arguments after the program name.
-    pub fn parse<I>(args: I) -> Result<Self, String>
-    where
-        I: IntoIterator<Item = String>,
-    {
-        let mut parsed = Self::default();
-        let mut arguments = args.into_iter();
-        while let Some(argument) = arguments.next() {
-            // The motion flags share one setting family and take both spellings,
-            // so they are read and converted together instead of one arm per
-            // flag per spelling.
-            if settings::motion::LaunchFlag::read(
-                &argument,
-                &mut arguments,
-                &mut parsed.motion,
-                &mut parsed.spinner_interval,
-                &mut parsed.max_fps,
-            )? {
-                continue;
-            }
-            match argument.as_str() {
-                "--version" | "-V" => parsed.version = true,
-                "--help" | "-h" => parsed.help = true,
-                "--gallery" => parsed.gallery = Some(gallery::FIRST.to_string()),
-                "--hide-thinking" => parsed.hide_thinking = true,
-                "--no-title" => parsed.no_title = true,
-                "--socket" => match arguments.next() {
-                    Some(path) => parsed.socket = Some(path.into()),
-                    None => return Err("--socket needs a path".to_string()),
-                },
-                "--session" => match arguments.next() {
-                    Some(session) if !session.is_empty() => parsed.session = Some(session),
-                    _ => return Err("--session needs a session id".to_string()),
-                },
-                "--goal" => parsed.goal = Some(parse_goal(arguments.next().as_deref())?),
-                "--plan" => parsed.plan = true,
-                "--goal-budget" => parsed.goal_budget = Some(parse_goal_budget(arguments.next().as_deref())?),
-                "--cwd" => match arguments.next() {
-                    Some(path) => parsed.cwd = Some(path.into()),
-                    None => return Err("--cwd needs a directory".to_string()),
-                },
-                "--add-dir" => match arguments.next() {
-                    Some(path) if !path.is_empty() => parsed.add_dirs.push(path.into()),
-                    _ => return Err("--add-dir needs a directory".to_string()),
-                },
-                "--config" => match arguments.next() {
-                    Some(path) if !path.is_empty() => parsed.config.push(path.into()),
-                    _ => return Err("--config needs a file".to_string()),
-                },
-                other => match other.split_once('=') {
-                    Some(("--socket" | "--session" | "--cwd" | "--config", "")) => {
-                        return Err(format!("{} needs a value", other.trim_end_matches('=')));
-                    }
-                    Some(("--gallery", "")) => {
-                        return Err("--gallery needs a scene name after '='".to_string());
-                    }
-                    Some(("--gallery", scene)) => parsed.gallery = Some(scene.to_string()),
-                    Some(("--socket", path)) => parsed.socket = Some(path.into()),
-                    Some(("--session", session)) => parsed.session = Some(session.to_string()),
-                    Some(("--goal", title)) => parsed.goal = Some(parse_goal(Some(title))?),
-                    Some(("--goal-budget", budget)) => {
-                        parsed.goal_budget = Some(parse_goal_budget(Some(budget))?);
-                    }
-                    Some(("--cwd", path)) => parsed.cwd = Some(path.into()),
-                    Some(("--add-dir", "")) => {
-                        return Err("--add-dir needs a value".to_string());
-                    }
-                    Some(("--add-dir", path)) => parsed.add_dirs.push(path.into()),
-                    Some(("--config", path)) => parsed.config.push(path.into()),
-                    _ => return Err(format!("unknown argument: {other}")),
-                },
-            }
-        }
-        if parsed.goal.is_some() != parsed.goal_budget.is_some() {
-            return Err("--goal and --goal-budget must be used together".into());
-        }
-        if parsed.plan && (parsed.session.is_some() || parsed.gallery.is_some()) {
-            return Err("--plan can only be used when starting a new session".into());
-        }
-        if parsed.goal.is_some() && (parsed.session.is_some() || parsed.gallery.is_some()) {
-            return Err("--goal can only be used when starting a new session".into());
-        }
-        Ok(parsed)
-    }
-}
-
-/// Connect options for a socket override, keeping every other SDK default.
-///
-/// `ensure_runtime` stays on: an app that only works once the user has started
-/// two daemons by hand is indistinguishable from a broken one.
-///
-/// `supports_ask_requests` and `supports_permission_requests` are on because
-/// this client draws both prompts and answers them interactively: without them
-/// the daemon refuses/resolves without waiting for a human response.
-pub fn connect_options(socket: Option<std::path::PathBuf>) -> horon_agent_sdk::ConnectOptions {
-    horon_agent_sdk::ConnectOptions {
-        socket_path: socket,
-        client_name: concat!("horon-tui/", env!("CARGO_PKG_VERSION")).to_string(),
-        ensure_runtime: true,
-        supports_ask_requests: true,
-        supports_permission_requests: true,
-        ..horon_agent_sdk::ConnectOptions::default()
-    }
-}
-
-fn parse_goal(value: Option<&str>) -> Result<String, &'static str> {
-    match value {
-        Some(title) if !title.trim().is_empty() => Ok(title.to_string()),
-        _ => Err("--goal needs a nonempty objective"),
-    }
-}
-
-fn parse_goal_budget(value: Option<&str>) -> Result<u64, &'static str> {
-    let message = "--goal-budget needs a positive token count";
-    let Some(raw) = value else {
-        return Err(message);
-    };
-    let budget = raw.parse::<u64>().map_err(|_| message)?;
-    if budget == 0 {
-        return Err(message);
-    }
-    Ok(budget)
-}
 
 /// Run the client and return the process exit code.
 ///
@@ -388,11 +236,19 @@ where
     }
     // A launch flag outranks every file, so it rides with the reloader and is
     // reapplied after each resolve instead of being written anywhere.
+    timezone::init_os_detector();
     let mut overrides = settings::motion::launch_overrides(args.motion, args.spinner_interval, args.max_fps);
     if args.no_title {
         overrides.push(("title.enabled", settings::SettingValue::Bool(false)));
     }
+    if let Some(language) = args.language {
+        overrides.push(("language", settings::SettingValue::Str(language.as_str().to_string())));
+    }
+    if let Some(tz) = args.timezone {
+        overrides.push(("timezone", settings::SettingValue::Str(tz.as_str().to_string())));
+    }
     let mut reloader = settings::Reloader::with_overrides(sources, std::time::Duration::from_secs(1), overrides);
+    timezone::sync_from_settings(reloader.settings());
     for warning in reloader.warnings() {
         eprintln!("horon-tui: settings: {warning}");
     }
@@ -447,7 +303,34 @@ where
                 show_failure(&format!("could not queue plan mode: {error}"));
                 return 1;
             }
-            run_interactive(runtime, &mut reloader, &mut keys, launch_dir, args.hide_thinking)
+            if let Some(language) = args.language
+                && let Err(error) = runtime.commands.send(Command::Runtime {
+                    command: horon_agent_sdk::RuntimeCommand::Language,
+                    arguments: vec!["session".into(), language.as_str().to_string()],
+                })
+            {
+                show_failure(&format!("could not queue language override: {error}"));
+                return 1;
+            }
+            if let Some(tz) = args.timezone
+                && let Err(error) = runtime.commands.send(Command::Runtime {
+                    command: horon_agent_sdk::RuntimeCommand::Timezone,
+                    arguments: vec!["session".into(), tz.as_str().into()],
+                })
+            {
+                show_failure(&format!("could not apply launch timezone: {error}"));
+                return 1;
+            }
+            run_interactive(
+                runtime,
+                &mut reloader,
+                &mut keys,
+                launch_dir,
+                Launch {
+                    hide_thinking: args.hide_thinking,
+                    pick_session: args.resume,
+                },
+            )
         }
         Err(message) => {
             // A failed connection is an ordinary state, not a crash: draw the
@@ -459,6 +342,14 @@ where
     }
 }
 
+/// What a launch flag asks the first screen to do.
+struct Launch {
+    /// `--hide-thinking`: start with the model's reasoning hidden.
+    hide_thinking: bool,
+    /// `--resume`: open the list of this directory's main sessions.
+    pick_session: bool,
+}
+
 /// Drive the real terminal until the user leaves.
 ///
 /// `launch_dir` is the directory the session was asked for, used only when the
@@ -468,7 +359,7 @@ fn run_interactive(
     reloader: &mut settings::Reloader,
     keys: &mut keys::Loader,
     launch_dir: Option<std::path::PathBuf>,
-    hide_thinking: bool,
+    launch: Launch,
 ) -> i32 {
     let mut themes = ThemeLoader::new();
     let workspace = runtime.workspace.clone();
@@ -479,6 +370,7 @@ fn run_interactive(
     // keystroke may read this machine's disk for the session.
     let local = runtime.local;
     let mut app = App::new(runtime.description.clone(), runtime.events);
+    app.detected_language = horon_agent_sdk::api::detect_system_language();
     // Notes live in a file this client owns, read here so a replay's notes are
     // on screen with the conversation they describe and never on a path a test
     // or an embedded `App` writes to.
@@ -498,7 +390,7 @@ fn run_interactive(
     // The flag is a session choice, applied after the settings because it
     // outranks them: `apply_settings` hands the transcript the setting, and
     // this then overrides what that setting resolved to.
-    if hide_thinking {
+    if launch.hide_thinking {
         app.transcript.set_show_reasoning(false);
         // The notice names the key in force, not the shipped default: a
         // rebound `app.toggle_thinking` has to be the key it tells the user to
@@ -529,6 +421,15 @@ fn run_interactive(
     }
     app.workspace_is_local = local;
     app.reload_commands();
+    // `--resume` (bare `horon --resume` on a terminal) opens the list `/resume`
+    // shows, for the directory the client works in. The session the connect
+    // created stays unstored until it holds a message, so picking another one
+    // leaves nothing behind.
+    if launch.pick_session
+        && let Some(action) = app.change_session("resume", "Resume session", "")
+    {
+        loop_io::dispatch(&mut app, &runtime.commands, action);
+    }
     // `try_init` installs the restoring panic hook itself, so a panic inside
     // the alternate screen still leaves the terminal usable.
     let mut terminal = match ratatui::try_init() {
@@ -559,6 +460,9 @@ fn run_interactive(
         app.warn(format!("keyboard: {error}"));
     }
     let title_enabled = reloader.settings().boolean("title.enabled").unwrap_or(true);
+    if title_enabled && local {
+        app.herdr = herdr_plugin::Plugin::start(runtime.commands.clone(), &runtime.session_id, app.cwd.as_deref());
+    }
     let mut title = title::WindowTitle::stdout(title_enabled);
     // Decided once: the terminal's answer about its own title handling does not
     // change while the client runs, and a terminal that has none is left as it
@@ -573,7 +477,7 @@ fn run_interactive(
         app.warn(format!("title: {error}"));
     }
     // Writes nothing until a different state reaches the terminal.
-    let mut signals = progress::Signals::stdout();
+    let mut signals = progress::Signals::stdout(|message| app.warn(message));
     // Installed once the modes it restores are on: a signal before this point
     // had nothing to undo. A refusal is reported and the client keeps running.
     if let Err(error) = terminal::guard_signals(state_supported) {
@@ -603,6 +507,15 @@ fn run_interactive(
     if let Some(error) = signals_error {
         eprintln!("horon-tui: terminal signals: {error}");
     }
+    // Back on the shell's own screen: leave the command that reopens this
+    // session, as the last thing the client prints.
+    if let Some(hint) = app.resume_lines(
+        std::io::IsTerminal::is_terminal(&std::io::stdout())
+            && resume_hint::color_allowed(std::env::var_os("NO_COLOR").as_deref()),
+    ) {
+        print!("{hint}");
+        _ = std::io::Write::flush(&mut std::io::stdout());
+    }
     code
 }
 
@@ -619,6 +532,7 @@ pub(crate) fn apply_settings(app: &mut App, settings: &settings::Settings, theme
     for warning in layout_warnings {
         app.warn(format!("statusline: {warning}"));
     }
+    timezone::sync_from_settings(settings);
     app.refresh_settings(settings);
     // Apply the palette to a copy so reloading can restore the theme exactly.
     app.theme = changes::apply(themes.theme(), ChangePalette::from_settings(settings));
@@ -642,20 +556,24 @@ pub(crate) fn flush_setting_change(app: &mut App, reloader: &mut settings::Reloa
                 app.warn(format!("settings: {warning}"));
             }
             app.banner = None;
-            app.transcript.push_notice(format!(
-                "settings: saved {} to {}",
-                change.id,
-                reloader.sources().global.display()
-            ));
             let settings = reloader.settings().clone();
             apply_settings(app, &settings, themes);
+            let path = reloader.sources().global.display().to_string();
+            let notice = i18n::ui(app.language, i18n::UiKey::SettingsSavedNotice)
+                .replace("{id}", change.id)
+                .replace("{path}", &path);
+            app.transcript.push_notice(notice);
         }
         Err(error) => {
-            app.banner = Some(format!(
-                "settings: cannot save {} to {}: {error}",
-                change.id,
-                reloader.sources().global.display()
-            ));
+            if change.id == "language" {
+                app.pending_language_sync = None;
+            }
+            let path = reloader.sources().global.display().to_string();
+            let notice = i18n::ui(app.language, i18n::UiKey::SettingsSaveErrorNotice)
+                .replace("{id}", change.id)
+                .replace("{path}", &path)
+                .replace("{error}", &error);
+            app.banner = Some(notice);
             let current = reloader.settings().clone();
             app.refresh_settings(&current);
         }
@@ -873,7 +791,10 @@ fn render(frame: &mut ratatui::Frame<'_>, app: &mut App) {
     const MIN_HEIGHT: u16 = 6;
     app.input_blocked = frame.area().width < MIN_WIDTH || frame.area().height < MIN_HEIGHT;
     if app.input_blocked {
-        frame.render_widget(Paragraph::new("terminal too small"), frame.area());
+        frame.render_widget(
+            Paragraph::new(i18n::ui(app.language, i18n::UiKey::TerminalTooSmall)),
+            frame.area(),
+        );
         return;
     }
     // The popup and the local suggestion are read from the draft on screen,
@@ -897,15 +818,19 @@ fn render(frame: &mut ratatui::Frame<'_>, app: &mut App) {
     // the transcript's expense: three rows of conversation stay readable on a
     // short terminal, and a taller draft scrolls inside its own pane.
     let marker_width = symbols.prompt_marker_width();
-    // Every row spends the marker and the gap after it. The draft's blocks sit
-    // after that on its first line only, as spans ahead of the text, cut to
-    // half the row so the line keeps room for the text.
+    // Every row spends the marker and the gap after it. The draft's image
+    // blocks sit after that on its first line only, as spans ahead of the text,
+    // cut to half the row so the line keeps room for the text; a skill block is
+    // drawn inside the text, where its address sits.
     let lead_width = marker_width.saturating_add(1);
     let text_width = frame.area().width.saturating_sub(lead_width);
     let chips = app.attachments.chip_spans(text_width / 2);
     let first_lead = crate::attachments::Attachments::cells(&chips);
     let panel_rows = app.attachments.panel_rows();
-    let queue_rows = dock::queue_rows(app.queue.len());
+    // Messages steered into the running turn wait in the dock beside the
+    // follow-ups, labelled apart, until the turn reads them.
+    let steering: Vec<app::Message> = app.steering_messages().into_iter().cloned().collect();
+    let queue_rows = dock::queue_rows(steering.len() + app.queue.len());
     // The popup takes its rows from the transcript, so it is held to what is
     // left once the conversation keeps its minimum: on a terminal too short for
     // both, the conversation wins and the popup shows fewer commands.
@@ -929,7 +854,10 @@ fn render(frame: &mut ratatui::Frame<'_>, app: &mut App) {
                 .is_none()
         {
             app.input_blocked = true;
-            frame.render_widget(Paragraph::new("Approval paused.\nEnlarge terminal."), frame.area());
+            frame.render_widget(
+                Paragraph::new(i18n::ui(app.language, i18n::UiKey::ApprovalPausedEnlarge)),
+                frame.area(),
+            );
         } else {
             frame.render_widget(Paragraph::new(prompt_rows), frame.area());
         }
@@ -1016,12 +944,15 @@ fn render(frame: &mut ratatui::Frame<'_>, app: &mut App) {
     }
     index += 1;
 
-    if app.subagents.draw(frame, areas[index], subagent_rows, theme, symbols) {
+    if app
+        .subagents
+        .draw_in(frame, areas[index], subagent_rows, theme, symbols, app.language)
+    {
         index += 1;
     }
 
     if todo_rows > 0 {
-        let lines: Vec<_> = app.todos.lines(todo_rows, theme).collect();
+        let lines: Vec<_> = app.todos.lines_in(todo_rows, theme, app.language).collect();
         frame.render_widget(Paragraph::new(lines), areas[index]);
         index += 1;
     }
@@ -1040,7 +971,8 @@ fn render(frame: &mut ratatui::Frame<'_>, app: &mut App) {
     }
 
     if queue_rows > 0 {
-        let lines = dock::queue_lines(&app.queue, usize::from(queue_rows), theme);
+        let steering: Vec<&app::Message> = steering.iter().collect();
+        let lines = dock::queue_lines_in(&steering, &app.queue, usize::from(queue_rows), theme, app.language);
         frame.render_widget(Paragraph::new(lines), areas[index]);
         index += 1;
     }
@@ -1097,9 +1029,11 @@ fn render(frame: &mut ratatui::Frame<'_>, app: &mut App) {
         },
         &view,
     );
-    // One row per visible line of the draft, the blocks on its first line.
-    // The ghost suffix was checked against the exact draft before this frame,
-    // so what is drawn is a suffix of the text already on screen.
+    // One row per visible line of the draft, the image blocks on its first
+    // line and each skill block where its address sits. The ghost suffix was
+    // checked against the exact draft before this frame, so what is drawn is
+    // a suffix of the text already on screen.
+    app.skill_blocks.refresh(&app.input, &app.commands, &view);
     let marker = dock::prompt_marker(symbols.prompt_marker);
     let look = dock::DraftLook {
         marker: &marker,
@@ -1108,6 +1042,7 @@ fn render(frame: &mut ratatui::Frame<'_>, app: &mut App) {
         chips: &chips,
         first_lead,
         ghost: app.ghost_suffix(),
+        skills: app.skill_blocks.ranges(),
     };
     frame.render_widget(Paragraph::new(dock::draft_lines(&view, &look, theme)), input_area);
     if let Some(hint) = hint {

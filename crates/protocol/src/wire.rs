@@ -389,12 +389,9 @@ pub enum Request {
         /// a downgrade (e.g. a newer self-dev daemon next to an older release).
         #[serde(default = "default_true")]
         force: bool,
-        /// When `true`, the server does not interrupt a session that is
-        /// generating: it answers at once, waits until no session is running a
-        /// turn, and only then reloads. `horon update` sends it so an update
-        /// never cuts a turn short. Omitted on the wire when `false`, so a
-        /// daemon that predates the field sees the frame it always saw and
-        /// reloads at once, as before.
+        /// With `idle_reload_v1`, acknowledge immediately and wait for all
+        /// clients, sessions and in-process jobs to finish. Check the Pong
+        /// capability first because older servers may ignore this flag.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         when_idle: bool,
     },
@@ -456,6 +453,10 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         title: Option<String>,
     },
+
+    /// Set a root session's first custom title without replacing a user's label.
+    #[serde(rename = "set_initial_title")]
+    SetInitialTitle { id: u64, title: String },
 
     /// Bookmark (`saved: true`, optional label) or unbookmark the active
     /// session. Routed through the daemon so its in-memory session, which

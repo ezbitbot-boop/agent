@@ -4,6 +4,17 @@ use horon_agent_sdk::api::{ApiEvent, AskSelection};
 use super::{AttachedSession, SessionRow, SkillRow};
 use crate::context::ContextReport;
 
+/// What the client does with messages a withdraw took back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WithdrawPurpose {
+    /// Send them again: the turn ended before reading them, or the user asked
+    /// for the queue to be delivered now.
+    Resend,
+    /// Put them back in the editor: the user stopped the turn or took the
+    /// message back, or the turn that held them failed.
+    Editor,
+}
+
 /// Something the UI wants the harness to do.
 ///
 /// Not `Eq`: an answer carries [`AskSelection`], which only guarantees
@@ -22,7 +33,10 @@ pub enum Command {
         always: bool,
     },
     /// Answer a structured question.
-    Ask { ask_id: String, answers: Vec<AskSelection> },
+    Ask {
+        ask_id: String,
+        answers: Vec<AskSelection>,
+    },
     /// Run one of the harness's own commands.
     Runtime {
         command: RuntimeCommand,
@@ -68,7 +82,10 @@ pub enum Command {
         archived: bool,
     },
     /// Move a stored session between recent and archived lists.
-    Archive { session_id: String, archived: bool },
+    Archive {
+        session_id: String,
+        archived: bool,
+    },
     /// List the attached session's enabled tools without running any.
     Tools,
     /// Ask which of these session ids the harness no longer stores.
@@ -104,6 +121,10 @@ pub enum Command {
     Fork(String),
     /// Save a title for the session the bridge follows.
     Rename(String),
+    InitialTitle {
+        session_id: String,
+        title: String,
+    },
     /// List the background work the attached session is still running.
     BackgroundJobs,
     /// Write the attached session's transcript to this path as an HTML report.
@@ -111,7 +132,9 @@ pub enum Command {
     /// The document is the harness's renderer output, not the transcript the
     /// client drew: that is what keeps the report in step with the Markdown
     /// export, redaction and truncation included.
-    Export { path: String },
+    Export {
+        path: String,
+    },
     /// Stop one background terminal this session started.
     ///
     /// It names the tool call, not the turn: the session and every other job
@@ -124,14 +147,33 @@ pub enum Command {
     /// the client reads for itself: `/skills` shows every failure, while the
     /// list read after a connect or a session change stays quiet for a harness
     /// too old to know the command and reports any other failure once.
-    Skills { announce: bool },
-    /// Send the queued messages into the running turn as one soft interrupt,
-    /// with the images their `[Image #N]` markers name.
+    Skills {
+        announce: bool,
+    },
+    /// Send one message into the running turn as a soft interrupt, with the
+    /// images its `[Image #N]` markers name.
     ///
-    /// The messages arrive as one body rather than as a new turn, so the model
-    /// reads them mid-turn; the answer echoes the text so the client settles
-    /// exactly the messages it held.
-    Steer(String, Vec<(String, String)>),
+    /// The id is this client's own and comes back in the injection event, which
+    /// is the only proof the model read the message. The session is the one the
+    /// message was typed for: a worker that has already moved to another session
+    /// refuses it rather than starting a turn there.
+    Steer {
+        session_id: Option<String>,
+        id: String,
+        text: String,
+        images: Vec<(String, String)>,
+    },
+    /// Take back messages this client sent into the session, by id.
+    ///
+    /// The daemon decides against injection atomically, so an id it reports as
+    /// cancelled was never read by the model. The purpose travels with the
+    /// answer, so the client knows whether to send the messages again or to put
+    /// them back in the editor.
+    Withdraw {
+        session_id: Option<String>,
+        ids: Vec<String>,
+        purpose: WithdrawPurpose,
+    },
     /// Continue the last failed run of the attached session.
     ///
     /// The run id is not carried here: only the daemon knows which run ended
@@ -170,6 +212,10 @@ pub enum Command {
 /// Something the harness told the UI, or a failure worth showing.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Incoming {
+    PromptAccepted {
+        session_id: String,
+        text: String,
+    },
     /// One protocol event, forwarded unchanged.
     ///
     /// Boxed because a protocol event is an order of magnitude larger than the
@@ -204,7 +250,11 @@ pub enum Incoming {
     /// failure so the client can put it back in the input line instead of
     /// losing what the user typed; `lost` lets the client stop pretending it
     /// can still send.
-    SendFailed { text: String, message: String, lost: bool },
+    SendFailed {
+        text: String,
+        message: String,
+        lost: bool,
+    },
     /// Output from a command, drawn as information rather than a warning.
     Info(String),
     /// The `/session` report, drawn as a panel over the conversation.
@@ -257,7 +307,10 @@ pub enum Incoming {
     /// Only the archived sessions, newest first.
     ArchivedSessions(Vec<SessionRow>),
     /// Noted sessions that no longer exist, and how many could not be checked.
-    SessionsChecked { gone: Vec<String>, unverified: usize },
+    SessionsChecked {
+        gone: Vec<String>,
+        unverified: usize,
+    },
     /// A requested retry ran nothing, and the sentence saying why.
     ///
     /// Separate from a notice because the press already claimed the turn on
@@ -289,13 +342,40 @@ pub enum Incoming {
         reason: Option<String>,
         jobs: Result<Vec<super::BackgroundJobRow>, horon_agent_sdk::Error>,
     },
-    /// The running turn took the text a steer carried, echoed back so the
-    /// client knows which held messages it settles.
-    Steered { text: String },
-    /// A steer the harness refused: the text it carried and the sentence
-    /// saying why, so the client can put the messages back in front of the
-    /// user instead of losing them.
-    SteerFailed { text: String, message: String },
+    /// The daemon accepted a steer into the session's queue.
+    ///
+    /// Acceptance is not delivery: the injection event naming the id is what
+    /// says the model read it. `tracked` is false for a daemon that cannot
+    /// carry the id, whose acceptance is all the client will ever hear.
+    Steered {
+        id: String,
+        tracked: bool,
+    },
+    /// A steer the harness refused, or one the worker would not send because
+    /// the session moved: the id and the sentence saying why, so the client
+    /// can put the message back in front of the user instead of losing it.
+    ///
+    /// `lost` says the connection went while the request was out: the daemon
+    /// may hold the message after all, so the client keeps it for the sweep
+    /// after the reconnect rather than sending it a second time.
+    SteerFailed {
+        id: String,
+        message: String,
+        lost: bool,
+    },
+    /// The daemon's verdict on a withdraw: the ids it took out of the queue
+    /// before the model read them, and the ids it no longer held.
+    Withdrawn {
+        cancelled: Vec<String>,
+        not_queued: Vec<String>,
+        purpose: WithdrawPurpose,
+    },
+    /// A withdraw that could not be made, with the ids it named.
+    WithdrawFailed {
+        ids: Vec<String>,
+        purpose: WithdrawPurpose,
+        message: String,
+    },
     /// What the runtime reported about the session's spending.
     ///
     /// Read when the client moves to a session and again when the model moves,
@@ -316,23 +396,41 @@ pub enum Incoming {
     RequestFailed(String),
     /// The side session exists and is read-only; its id is the identity a
     /// later `/switch` reattaches by.
-    SideStarted { id: u64, session_id: String },
+    SideStarted {
+        id: u64,
+        session_id: String,
+    },
     /// The answer as the child's stream has built it so far.
-    SideAnswer { id: u64, answer: String },
+    SideAnswer {
+        id: u64,
+        answer: String,
+    },
     /// What the child is doing, on one line.
-    SideProgress { id: u64, line: String },
+    SideProgress {
+        id: u64,
+        line: String,
+    },
     /// Something about the side turn worth keeping in view. The answer still
     /// arrives separately.
-    SideNotice { id: u64, line: String },
+    SideNotice {
+        id: u64,
+        line: String,
+    },
     /// The turn ended; `answer` is the stored answer, not the streamed preview.
-    SideDone { id: u64, answer: String },
+    SideDone {
+        id: u64,
+        answer: String,
+    },
     /// The side question could not be started or answered. A failure after
     /// `SideStarted` leaves the child stored, and its id is on the overlay.
-    SideFailed { id: u64, message: String },
+    SideFailed {
+        id: u64,
+        message: String,
+    },
     /// The connection ended; the string says why.
     Closed(String),
     /// The connection came back after a [`Incoming::Closed`]: the server
-    /// restarted (an update reloading it onto a new binary, say) and the
+    /// restarted during a manual reload and the
     /// bridge attached to the same session again. It carries the session as it
     /// is stored now, so the client redraws what it missed.
     Reconnected {
@@ -370,12 +468,14 @@ pub(super) fn describe(command: &Command) -> &'static str {
         Command::Export { .. } => "could not write the HTML report",
         Command::CancelBackgroundTerminal(_) => "could not cancel the background terminal",
         Command::DaemonSettings => "could not read the daemon settings",
-        Command::Steer(..) => "could not send the queued messages into the turn",
+        Command::Steer { .. } => "could not send the message into the turn",
+        Command::Withdraw { .. } => "could not take back the queued messages",
         Command::SetTodoStatus { .. } => "could not change the todo list",
         Command::NewSession { .. } => "could not start a new session",
         Command::Attach(_) => "could not attach to the session",
         Command::SideQuestion { .. } => "could not start the side question",
         Command::Fork(_) => "could not fork the session",
+        Command::InitialTitle { .. } => "could not set the initial session title",
         Command::Rename(_) => "could not rename the session",
         Command::Cancel => "could not cancel the turn",
         Command::Retry => "could not continue the failed turn",
