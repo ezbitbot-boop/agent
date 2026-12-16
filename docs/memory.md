@@ -36,10 +36,17 @@ Read one in full with `read memory://<id>`, or list with `read memory://` ([read
 
 | Command | Purpose |
 | --- | --- |
-| `horon memory list\|search\|stats` | Inspect stored memories |
+| `horon memory list\|search\|stats` | Inspect stored memories in the wiki store |
 | `horon memory export <output> [--scope ...]` | Export to a file; recognizable credentials are masked, file mode `0600` |
 | `horon memory import <file>` | Import a JSON file |
 | `horon memory migrate [--dry-run]` | Import pre-wiki `memory/*.json` files (they are never modified) |
+
+The `horon memory ...` family reads the **wiki store** (`<home>/memory/wiki/`)
+whatever backend `[memory] backend` selects. Every other backend keeps its
+memories under `<home>/memories/` (`mnemopi`, `hindsight`, `local`,
+`sharpshooter`), so those commands report nothing for them: use `/memory stats`
+or `/memory diagnose` inside a session for the active backend's counts and
+storage.
 
 `horon volume export|import` backs up memory together with the rest of the user's data ([hosting.md](hosting.md)).
 
